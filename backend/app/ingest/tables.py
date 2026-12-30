@@ -9,6 +9,9 @@ from dataclasses import dataclass, field
 
 DASHES = {"-", "–", "—", "―"}
 _NUMBER = re.compile(r"^[$€£]?\(?[-−]?[$€£]?\(?(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?\)?%?\)?$")
+_N = r"[-−+]?\d[\d,]*(?:\.\d+)?%?"
+# Values in research tables: "1.2 ± 0.3", "12 (34.5%)", "0.98 (0.87-1.10)", "0.31–2.27", "<0.001", each perhaps with a note mark.
+_COMPOUND = re.compile(rf"^(?:[<>≤≥]\s*{_N}|\d+\.\d+\s*[-–−]\s*\d+\.\d+|{_N}\s*(?:±|\+/-)\s*{_N}|(?!(?:19|20)\d{{2}}\b){_N}\s*[(\[]\s*{_N}(?:\s*(?:[-–−,;]|to)\s*{_N})?\s*[)\]])\s*[*†‡§a-d]{{0,3}}$")
 _YEAR = re.compile(r"^(19|20)\d{2}$")
 _NOT_MEANINGFUL = {"nm", "n/m", "n/a", "na", "nil", "*", "**"}
 _BULLETS = {"•", "▪", "●", "o", "·", "◦"}
@@ -127,7 +130,7 @@ def is_value(text: str) -> bool:
         return True
     if re.fullmatch(r"[$€£]?[–—-]\s*%", text) or re.fullmatch(r"\d+(\.\d+)? (years?|months?|days)", text):
         return True
-    return bool(_NUMBER.match(text)) and any(c.isdigit() for c in text)
+    return (bool(_NUMBER.match(text)) and any(c.isdigit() for c in text)) or bool(_COMPOUND.match(text))
 
 
 def is_year(text: str) -> bool:
@@ -214,6 +217,24 @@ def find_tables(rows: list[Row]) -> list[tuple[int, int, Table]]:
                 table_start = last
         i = max(table_start + 1, i + 1)
     return found
+
+
+def looks_missed(rows: list[Row], found: list[tuple[int, int, Table]], scanned: bool) -> bool:
+    """True if some rows look like a table but were not saved as one. Their text is kept as lines."""
+    inside = {k for top, last, _ in found for k in range(top, last + 1)}
+    # OCR damages numbers, so on a scan any digit counts. On a digital page, dates and names do not.
+    numeric = (lambda t: any(c.isdigit() for c in t)) if scanned else (lambda t: is_value(t) and any(c.isdigit() for c in t))
+    longest, total, run = 0, 0, []
+    for k, row in enumerate(rows):
+        starts = [] if k in inside else [s.x0 for s in row.segments]
+        if len(starts) >= 3 and any(numeric(s.text) for s in row.segments):
+            lined_up = not run or sum(any(abs(x - y) < 12 for y in run[-1]) for x in starts) >= 2
+            run = [*run, starts] if lined_up else [starts]
+            longest, total = max(longest, len(run)), total + 1
+        elif len(starts) != 1:
+            run = []
+    pieces = sum(a[1] + 6 >= b[0] for a, b in zip(found, found[1:]))  # one table that was read in several parts
+    return longest >= 4 or (scanned and (total >= 2 or pieces >= 2))
 
 
 def _value_left(rows: list[Row], members: list[int]) -> float:

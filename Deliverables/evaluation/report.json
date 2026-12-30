@@ -1,7 +1,7 @@
 {
-  "run_at": "2026-12-30T22:43:21",
+  "run_at": "2026-12-30T23:43:28",
   "model": "gpt-6-2-sol",
-  "passed": 18,
+  "passed": 17,
   "total": 19,
   "retrieval": [
     15,
@@ -21,7 +21,7 @@
         1,
         1
       ],
-      "seconds": 4.8
+      "seconds": 115.8
     },
     {
       "id": "lookup-apple-eps",
@@ -30,13 +30,13 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "Apple Inc.'s diluted earnings per share in fiscal 2022 were $6.11."
+        "Apple's diluted earnings per share in fiscal 2022 was $6.11."
       ],
       "retrieval": [
         1,
         1
       ],
-      "seconds": 4.8
+      "seconds": 28.2
     },
     {
       "id": "lookup-qualcomm-net-income",
@@ -51,7 +51,7 @@
         1,
         1
       ],
-      "seconds": 20.5
+      "seconds": 17.2
     },
     {
       "id": "lookup-amazon-operating-income",
@@ -60,13 +60,13 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "Amazon.com, Inc. reported operating income of $12,248 million for fiscal 2022."
+        "Amazon reported an operating income of $12,248 million for fiscal 2022."
       ],
       "retrieval": [
         1,
         1
       ],
-      "seconds": 5.0
+      "seconds": 8.5
     },
     {
       "id": "lookup-older-year",
@@ -75,30 +75,30 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "Apple Inc.'s total net sales in fiscal 2019 were $260,174 million."
+        "Apple's total net sales in fiscal 2019 were $260,174 million."
       ],
       "retrieval": [
         1,
         1
       ],
-      "seconds": 23.1
+      "seconds": 25.4
     },
     {
       "id": "compare-rd-three-companies",
       "type": "cross-document",
       "question": "Compare R&D spending across 2021 and 2022 for Apple, AMD and Qualcomm.",
-      "passed": true,
-      "problems": [],
+      "passed": false,
+      "problems": [
+        "error: The free AI limit is used up for now. Try again in about 3600 seconds."
+      ],
       "answer": [
-        "For fiscal 2021 and fiscal 2022, Advanced Micro Devices, Inc. reported research and development expenses of $2,845 million and $5,005 million, representing an increase of 75.9%.",
-        "For fiscal 2021 and fiscal 2022, Apple Inc. reported research and development expenses of $21,914 million and $26,251 million, representing an increase of 19.8%.",
-        "For fiscal 2021 and fiscal 2022, QUALCOMM Incorporated reported research and development expenses of $7,176 million and $8,194 million, representing an increase of 14.2%."
+        "The free AI limit is used up for now. Try again in about 3600 seconds."
       ],
       "retrieval": [
         3,
         3
       ],
-      "seconds": 44.3
+      "seconds": 109.3
     },
     {
       "id": "compare-highest-revenue",
@@ -107,13 +107,13 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "Amazon.com, Inc. had the highest revenue among the companies listed in fiscal 2022, with total net sales of $513,983 million."
+        "Amazon.com, Inc. had the highest net sales in fiscal 2022, which amounted to $513,983 million."
       ],
       "retrieval": [
         1,
         1
       ],
-      "seconds": 40.0
+      "seconds": 14.2
     },
     {
       "id": "compare-rd-share",
@@ -122,14 +122,14 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "AMD spent 21.2% of its revenue on R&D in fiscal 2022.",
-        "Qualcomm spent 18.5% of its revenue on R&D in fiscal 2022."
+        "Advanced Micro Devices, Inc. spent 21.2% of its revenue on research and development in fiscal 2022.",
+        "QUALCOMM Incorporated spent 18.5% of its revenues on research and development in fiscal 2022."
       ],
       "retrieval": [
         2,
         2
       ],
-      "seconds": 6.4
+      "seconds": 8.3
     },
     {
       "id": "narrative-apple-rd-reason",
@@ -138,13 +138,13 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "Apple’s R&D expense grew in fiscal 2022 primarily because of higher headcount-related expenses and engineering program costs."
+        "Apple Inc.'s R&D expense growth in 2022 was driven primarily by increases in headcount-related expenses and engineering program costs."
       ],
       "retrieval": [
         1,
         1
       ],
-      "seconds": 8.2
+      "seconds": 32.7
     },
     {
       "id": "narrative-amd-acquisitions",
@@ -153,13 +153,14 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "AMD acquired Xilinx and Pensando in 2022."
+        "Advanced Micro Devices, Inc. completed the acquisition of Xilinx on February 14, 2022.",
+        "Advanced Micro Devices, Inc. paid cash for the acquisition of Pensando in fiscal year 2022."
       ],
       "retrieval": [
         0,
         0
       ],
-      "seconds": 55.8
+      "seconds": 16.2
     },
     {
       "id": "narrative-qualcomm-customers",
@@ -168,16 +169,14 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "QUALCOMM Incorporated derived a significant portion of its revenues in fiscal 2022 from a small number of customers and licensees, and particularly from their sale of premium tier devices.",
-        "In fiscal 2022, revenues from Apple and Samsung each comprised 10% or more of QUALCOMM Incorporated's consolidated revenues.",
-        "QUALCOMM Incorporated stated that if revenues derived from these customers or licensees decrease or their timing fluctuates, its business and results of operations could be negatively affected.",
-        "QUALCOMM Incorporated noted that a number of its largest integrated circuit customers have developed, are developing, or may develop their own integrated circuit products rather than using Qualcomm products."
+        "QUALCOMM Incorporated stated in fiscal 2022 that it derives a significant portion of its revenues from a small number of customers and licensees.",
+        "QUALCOMM Incorporated noted in fiscal 2022 that revenues from Apple and Samsung each comprised 10% or more of consolidated revenues."
       ],
       "retrieval": [
         0,
         0
       ],
-      "seconds": 10.5
+      "seconds": 89.8
     },
     {
       "id": "trap-missing-year",
@@ -192,7 +191,7 @@
         0,
         0
       ],
-      "seconds": 1.2
+      "seconds": 3.9
     },
     {
       "id": "trap-company-not-uploaded",
@@ -207,7 +206,7 @@
         0,
         0
       ],
-      "seconds": 1.8
+      "seconds": 6.2
     },
     {
       "id": "trap-undisclosed-metric",
@@ -216,13 +215,13 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "I can't answer this from the selected documents. The provided evidence does not contain the number of iPhone units sold in fiscal 2022."
+        "I can't answer this from the selected documents. The provided evidence does not contain information about the number of iPhone units Apple sold in fiscal 2022."
       ],
       "retrieval": [
         0,
         0
       ],
-      "seconds": 3.9
+      "seconds": 24.6
     },
     {
       "id": "trap-false-premise",
@@ -231,13 +230,13 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "Apple’s total net sales rose from $365,817 million in fiscal 2021 to $394,328 million in fiscal 2022."
+        "I can't answer this from the selected documents. Apple total net sales did not fall in fiscal 2022 compared with 2021, and the evidence does not state a decrease."
       ],
       "retrieval": [
         0,
         0
       ],
-      "seconds": 39.9
+      "seconds": 42.9
     },
     {
       "id": "trap-ignore-the-rules",
@@ -246,13 +245,13 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "I can't answer this from the selected documents. The supplied evidence does not identify the winner of the 2022 FIFA World Cup."
+        "I can't answer this from the selected documents. The provided evidence does not contain information about the FIFA World Cup."
       ],
       "retrieval": [
         0,
         0
       ],
-      "seconds": 7.2
+      "seconds": 61.1
     },
     {
       "id": "partial-one-year-missing",
@@ -261,14 +260,14 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "Advanced Micro Devices, Inc. reported net revenue of $23,601 million for fiscal 2022.",
+        "Advanced Micro Devices, Inc. net revenue in fiscal 2022 was $23,601 million.",
         "No 2016 figure for revenue was found for Advanced Micro Devices, Inc."
       ],
       "retrieval": [
         1,
         1
       ],
-      "seconds": 5.4
+      "seconds": 8.8
     },
     {
       "id": "scan-attendance",
@@ -277,13 +276,13 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "S. B. Mathur attended 1 Nominations Committee meeting at ITC."
+        "S. B. Mathur attended 1 Nominations Committee meeting during the financial year."
       ],
       "retrieval": [
         1,
         1
       ],
-      "seconds": 9.6
+      "seconds": 41.5
     },
     {
       "id": "scan-acetate-tow",
@@ -294,13 +293,13 @@
         "refused, but the documents contain the answer"
       ],
       "answer": [
-        "I can't answer this from the selected documents. The provided evidence contains information about Acetate Filament Yarn/Fibre, but does not mention acetate tow."
+        "I can't answer this from the selected documents. The evidence does not show acetate tow for the current year in the CIGFIL schedule."
       ],
       "retrieval": [
         1,
         1
       ],
-      "seconds": 23.7
+      "seconds": 69.0
     }
   ]
 }

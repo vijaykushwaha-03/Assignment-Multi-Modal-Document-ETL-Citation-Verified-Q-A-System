@@ -8,6 +8,7 @@ import hashlib
 import logging
 import os
 import threading
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -76,7 +77,15 @@ class Storage:
             temp.unlink(missing_ok=True)
 
     def discard_pdf(self, sha256: str) -> None:
-        self.pdf_path(sha256).unlink(missing_ok=True)
+        """Delete the PDF and its page images."""
+        folder = self.root / "pages" / sha256
+        with _pdf_lock:
+            for path in [self.pdf_path(sha256), *folder.glob("*")]:
+                _remove(path, path.unlink)
+            try:
+                _remove(folder, folder.rmdir)
+            except OSError as exc:  # it is empty now, so nothing of the document is left
+                log.warning("Empty folder %s could not be removed: %s", folder, exc)
 
     def page_image(self, sha256: str, page_no: int) -> Path:
         """Render a page once and reuse the PNG."""
@@ -85,8 +94,9 @@ class Storage:
             return target
         with _pdf_lock:
             if not target.exists():
+                data = self.pdf_path(sha256).read_bytes()
                 target.parent.mkdir(exist_ok=True)
-                with pymupdf.open(self.pdf_path(sha256)) as pdf:
+                with pymupdf.open(stream=data, filetype="pdf") as pdf:
                     page = pdf[page_no - 1]
                     zoom = min(RENDER_DPI / 72, MAX_RENDER_PX / max(page.rect.width, page.rect.height))
                     png = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).tobytes("png")
@@ -96,8 +106,24 @@ class Storage:
         return target
 
 
+def _remove(path: Path, action) -> None:
+    for attempt in range(20):
+        try:
+            return action()
+        except FileNotFoundError:
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            try:
+                path.chmod(0o700)  # OneDrive marks folders read-only, and Windows then refuses to remove them
+            except OSError:
+                pass
+            time.sleep(0.1 if attempt else 0)  # or a worker, a download or a sync is using it
+
+
 def fingerprint(path: Path) -> list[str]:
-    """One hash per page, of its text and its rendered picture.
+    """One hash per page, of its text, its rendered picture and its web links.
 
     It survives a new file name, new metadata and re-compression. It must match exactly. A
     tolerance for small picture differences would be unsafe: one changed digit moves fewer
@@ -116,6 +142,7 @@ def fingerprint(path: Path) -> list[str]:
                     digest = hashlib.sha256(" ".join(page.get_text().split()).encode("utf-8", "replace"))
                     digest.update(f"\0{picture.width}x{picture.height}\0".encode())
                     digest.update(picture.samples)
+                    digest.update("\0".join(sorted(link.get("uri") or "" for link in page.get_links())).encode("utf-8", "replace"))
                     hashes.append(digest.hexdigest())
                 except (pymupdf.mupdf.FzErrorBase, RuntimeError, ValueError) as exc:
                     log.warning("Page %s has no fingerprint: %s", n + 1, exc)

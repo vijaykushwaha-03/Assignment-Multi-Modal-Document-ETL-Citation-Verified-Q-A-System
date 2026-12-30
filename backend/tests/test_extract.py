@@ -110,3 +110,28 @@ def test_plain_caption_and_nil_values():
     t = table_of(draw([(0, "Director", ["2022", "2021"]), (0, "Mathur", ["1", "2"]), (0, "Mehrotra", ["Nil", "Nil"]), (0, "Khan", ["2", "2"])], page=page))
     assert t.title == "Attendance at committee meetings during the year"
     assert [c.text for c in t.cells if c.col == 0 and c.row >= t.header_rows] == ["Mathur", "Mehrotra", "Khan"]
+
+def linked_page(uri="https://example.com/me/42", label="Portfolio"):
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((60, 100), f"Contact me here: {label} or by post at the usual address", fontsize=10)
+        r = page.search_for(label)[0]
+        page.insert_link({"kind": pymupdf.LINK_URI, "from": r, "uri": uri})
+        page = pymupdf.open("pdf", pdf.tobytes())[0]  # a new link is only listed after saving
+    assert len(page.get_links()) == 1
+    return page, r
+
+
+def test_address_behind_clickable_text_is_saved():
+    page, r = linked_page()
+    text, link = extract_page(page).regions
+    assert (link.text, link.method) == ("Link: Portfolio: https://example.com/me/42", "link")
+    assert abs(link.box[0] - r.x0) < 1 and abs(link.box[3] - r.y1) < 1  # the citation highlights the clickable words
+
+
+@pytest.mark.parametrize("uri, label", [
+    ("https://example.com/me", "https://example.com/me"),  # already printed
+    ("javascript:alert(1)", "Portfolio"), ("file:///C:/secret.txt", "Portfolio"), ("mailto:a@example.com", "a@example.com"),
+])
+def test_links_that_are_not_saved(uri, label):
+    assert [r.method for r in extract_page(linked_page(uri, label)[0]).regions] == ["text_layer"]

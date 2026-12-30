@@ -1,5 +1,5 @@
 /** Demo adapter. Companies, filings and figures here are invented. */
-import type { Api, AskEvent, Box, Citation, Claim, Doc, PageData, PageStatus, Region } from "./api";
+import type { Api, AskEvent, Box, Citation, Claim, Doc, Entities, PageData, PageStatus, Region } from "./api";
 
 const pages = (count: number, special: Record<number, PageStatus> = {}): PageStatus[] =>
   Array.from({ length: count }, (_, i) => special[i + 1] ?? "done");
@@ -7,11 +7,11 @@ const pages = (count: number, special: Record<number, PageStatus> = {}): PageSta
 let docs: Doc[] = [
   {
     id: "alder", company: "Alder Instruments", title: "Annual report 2022", pages: pages(48),
-    tables: 34, facts: 1126, tokens: 18400, seconds: 96, issues: [],
+    tables: 12, facts: 1126, tokens: 18400, seconds: 96, issues: [],
   },
   {
     id: "brightwater", company: "Brightwater Systems", title: "Annual report 2022",
-    pages: pages(50, { 37: "failed" }), tables: 41, facts: 1388, tokens: 26900, seconds: 131,
+    pages: pages(50, { 37: "failed" }), tables: 10, facts: 1388, tokens: 26900, seconds: 131, aiCalls: 19, aiErrors: 5,
     issues: [{
       page: 37, title: "Table could not be read",
       detail: "The vision model timed out 5 times. The other 49 pages are saved.", retryable: true,
@@ -20,7 +20,7 @@ let docs: Doc[] = [
   {
     id: "corvane", company: "Corvane Energy", title: "Annual report 2022",
     pages: pages(36, { 22: "warning", 23: "warning", 34: "warning" }),
-    tables: 22, facts: 704, tokens: 15200, seconds: 118,
+    tables: 8, facts: 704, tokens: 15200, seconds: 118,
     issues: [
       { page: 22, title: "Table continues on page 23", detail: "The two parts were joined: columns match. Check the rows if you rely on them.", retryable: false },
       { page: 34, title: "Scan is hard to read", detail: "OCR confidence is 0.71, below the 0.80 threshold.", retryable: true },
@@ -29,7 +29,7 @@ let docs: Doc[] = [
   {
     id: "delmont", company: "Delmont Logistics", title: "Annual report 2021",
     pages: Array.from({ length: 28 }, (_, i): PageStatus => (i < 9 ? "done" : i < 11 ? "running" : "pending")),
-    tables: 6, facts: 188, tokens: 4100, seconds: 27, issues: [],
+    tables: 3, facts: 188, tokens: 4100, seconds: 27, issues: [],
   },
 ];
 
@@ -48,8 +48,7 @@ function startWorkers() {
   if (started) return;
   started = true;
   const timer = setInterval(() => {
-    const doc = docs.find((d) => d.id === "delmont")!;
-    const running = doc.pages.indexOf("running");
+    const running = docs.find((d) => d.id === "delmont")?.pages.indexOf("running") ?? -1;
     if (running < 0) return clearInterval(timer);
     update("delmont", (d) => {
       const next = d.pages.indexOf("pending");
@@ -118,6 +117,40 @@ const content: Record<string, PageData> = {
   ] },
 };
 
+/** The other tables of each document, one a page on pages without written content. */
+const TITLES = ["Balance sheets", "Statements of cash flows", "Revenue by region", "Inventories", "Property and equipment", "Lease obligations",
+  "Income taxes", "Share-based compensation", "Goodwill", "Accrued liabilities", "Pension plans", "Quarterly results", "Subsidiaries"];
+const generated = (doc: Doc) => {
+  const written = Object.entries(content).filter(([key, p]) => key.startsWith(`${doc.id}/`) && p.regions.some((r) => r.kind === "table")).length;
+  const free = doc.pages.flatMap((p, i) => (p === "done" && i > 0 && !content[`${doc.id}/${i + 1}`] ? [i + 1] : []));
+  return new Map(TITLES.slice(0, Math.max(0, doc.tables - written)).flatMap((title, i) => (free[i * 2] ? [[free[i * 2], title] as const] : [])));
+};
+const generatedPage = (title: string, page: number): PageData => ({ regions: [
+  h("h", 0.09, title),
+  tbl("t1", 0.16, [["(in millions)", "2021"], ["Beginning of year", `$${page * 7}.4`], ["Changes during the year", `${page}.2`], ["End of year", `$${page * 8}.6`]]),
+] });
+
+function extracted(doc: Doc): Entities {
+  const own = Object.entries(content).filter(([key]) => key.startsWith(`${doc.id}/`));
+  const all: [number, PageData][] = own.map(([key, data]) => [Number(key.split("/")[1]), data]);
+  generated(doc).forEach((title, page) => all.push([page, generatedPage(title, page)]));
+  const result: Entities = { tables: [], charts: [], metrics: [], organisations: [] };
+  for (const [page, { regions }] of all.sort((a, b) => a[0] - b[0])) {
+    for (const r of regions) {
+      if (r.kind !== "table") continue;
+      const heading = regions.find((x) => x.kind === "heading");
+      const joined = r.rows[0][0] === "(continued)";
+      result.tables.push({
+        name: heading?.kind === "heading" ? heading.text : "Untitled table", page, box: r.box,
+        detail: `${r.rows.length - 1} rows${joined ? `, continues from page ${page - 1}` : ""}`,
+      });
+      const metric = r.rows.findIndex((row) => row[0] === "Research and development");
+      if (metric > 0) result.metrics.push({ name: "Research and development expense", detail: r.rows[0].slice(1).reverse().join(", "), page, box: cellBox(r, metric, 1) });
+    }
+  }
+  return result;
+}
+
 function cite(docId: string, page: number, regionId: string, label: string, row?: number, col?: number): Citation {
   const region = content[`${docId}/${page}`].regions.find((r) => r.id === regionId)!;
   return { docId, page, regionId, label, box: row === undefined ? region.box : cellBox(region, row, col) };
@@ -165,7 +198,9 @@ const wait = (ms: number, signal: AbortSignal) =>
 
 export const demoApi: Api = {
   demo: true,
-  suggestions: samples.map((s) => s.q),
+  async suggest(docIds) {
+    return samples.filter((s) => (s.refusal ? docIds.includes("alder") : s.claims.some((c) => c.citations.every((x) => docIds.includes(x.docId))))).map((s) => s.q);
+  },
   subscribeDocs(listener) {
     listeners.add(listener);
     listener(docs);
@@ -182,11 +217,19 @@ export const demoApi: Api = {
       })), 1800);
     });
   },
+  async remove(docId) {
+    docs = docs.filter((d) => d.id !== docId);
+    listeners.forEach((l) => l(docs));
+  },
   async upload() {
     throw new Error("Uploading needs the backend, which isn't connected yet. This demo uses four sample documents.");
   },
+  async entities(docId) {
+    return extracted(docs.find((d) => d.id === docId)!);
+  },
   async getPage(docId, page) {
-    return content[`${docId}/${page}`] ?? { regions: [] };
+    const title = generated(docs.find((d) => d.id === docId)!).get(page);
+    return content[`${docId}/${page}`] ?? (title ? generatedPage(title, page) : { regions: [] });
   },
   async *ask(question, docIds, signal): AsyncIterable<AskEvent> {
     const sample = samples.find((s) => s.q.toLowerCase() === question.trim().toLowerCase());

@@ -35,7 +35,7 @@ function Start-Part([string]$Name, [string]$File, [string[]]$Arguments, [string]
         -RedirectStandardOutput "$logs\$Name.out.log" -RedirectStandardError "$logs\$Name.log"
 }
 try {
-    $api = Start-Part "api" $Python @("-m", "uvicorn", "app.main:create_app", "--factory", "--port", "8000") "backend"
+    $api = Start-Part "api" $Python @("-m", "uvicorn", "app.main:create_app", "--factory", "--port", "8000", "--timeout-graceful-shutdown", "2") "backend"
     $started += $api
     # The API applies database migrations, so the workers wait for it.
     for ($i = 0; $i -lt 60 -and -not (Test-Port 8000); $i++) {

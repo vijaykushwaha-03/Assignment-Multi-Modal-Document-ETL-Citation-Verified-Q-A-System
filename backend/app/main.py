@@ -18,9 +18,11 @@ from pydantic import BaseModel, Field
 from . import documents
 from .config import Settings, get_settings
 from .db import create_pool, migrate
+from .entities import list_entities
 from .ingest import embed, queue
 from .llm.client import LLM
 from .qa.answer import ask
+from .qa.suggest import suggest
 from .storage import RejectedFile, Storage
 
 
@@ -48,10 +50,26 @@ class Document(BaseModel):
     facts: int
     tokens: int
     seconds: int
+    ai_calls: int
+    ai_errors: int  # calls that failed, timed out or hit a limit
     issues: list[Issue]
     similar_to: str | None = None  # another document that shares most pages
     similar_pages: int | None = None
     duplicate: Literal["file", "content"] | None = None  # only in the reply to an upload
+
+
+class Entity(BaseModel):
+    name: str
+    detail: str
+    page: int
+    box: tuple[float, float, float, float]  # x, y, width, height as fractions of the page
+
+
+class Entities(BaseModel):
+    tables: list[Entity]
+    charts: list[Entity]
+    metrics: list[Entity]
+    organisations: list[Entity]
 
 
 class Question(BaseModel):
@@ -73,6 +91,7 @@ def create_app(settings: Settings | None = None, llm_factory=LLM, warm_up: bool 
     async def lifespan(app: FastAPI):
         migrate(settings.database_url)
         app.state.storage = Storage(settings.storage_dir)
+        app.state.files = threading.Lock()  # so a delete cannot remove a file that is being uploaded again
         app.state.pool = create_pool(settings.database_url)
         app.state.pool.open(wait=True)
         app.state.llm = llm_factory(settings, app.state.pool)
@@ -97,15 +116,16 @@ def create_app(settings: Settings | None = None, llm_factory=LLM, warm_up: bool 
     @app.post("/api/documents", status_code=201, response_model=Document)
     def upload(request: Request, response: Response, file: UploadFile):
         """Returns 201 for a new document, or 200 with the existing one if the file or its content is already here."""
-        pdf = request.app.state.storage.save_pdf(file.file, settings.max_upload_mb << 20, settings.max_pages)
         name = PurePath((file.filename or "").replace("\\", "/")).name.replace("\x00", "")[:255] or "document.pdf"
-        with request.app.state.pool.connection() as conn:
-            document_id, duplicate = documents.register(conn, pdf, name)
-            if duplicate:
-                response.status_code = 200
-            body = documents.get_document(conn, document_id) | {"duplicate": duplicate}
-        if duplicate == "content":
-            request.app.state.storage.discard_pdf(pdf.sha256)  # the first copy is kept
+        with request.app.state.files:
+            pdf = request.app.state.storage.save_pdf(file.file, settings.max_upload_mb << 20, settings.max_pages)
+            with request.app.state.pool.connection() as conn:
+                document_id, duplicate = documents.register(conn, pdf, name)
+                if duplicate:
+                    response.status_code = 200
+                body = documents.get_document(conn, document_id) | {"duplicate": duplicate}
+            if duplicate == "content":
+                request.app.state.storage.discard_pdf(pdf.sha256)  # the first copy is kept
         return body
 
     @app.get("/api/documents", response_model=list[Document])
@@ -120,6 +140,25 @@ def create_app(settings: Settings | None = None, llm_factory=LLM, warm_up: bool 
         if row is None:
             raise HTTPException(404, "Document not found.")
         return row
+
+    @app.get("/api/documents/{document_id}/entities", response_model=Entities)
+    def entities(request: Request, document_id: UUID):
+        """Tables, charts, metrics and organisations found in the document, each with its page and position."""
+        with request.app.state.pool.connection() as conn:
+            found = list_entities(conn, document_id)
+        if found is None:
+            raise HTTPException(404, "Document not found.")
+        return found
+
+    @app.delete("/api/documents/{document_id}", status_code=204)
+    def delete(request: Request, document_id: UUID) -> None:
+        """Delete the document, its files, and the saved questions and AI replies about it."""
+        with request.app.state.files:
+            with request.app.state.pool.connection() as conn:
+                sha256 = documents.delete(conn, document_id)
+            if sha256 is None:
+                raise HTTPException(404, "Document not found. It may already be deleted.")
+            request.app.state.storage.discard_pdf(sha256)
 
     @app.get("/api/documents/{document_id}/pages/{page_no}/image", response_class=FileResponse)
     def page_image(request: Request, document_id: UUID, page_no: Annotated[int, Path(ge=1, le=1_000_000)]):
@@ -160,6 +199,12 @@ def create_app(settings: Settings | None = None, llm_factory=LLM, warm_up: bool 
                 await asyncio.sleep(1)
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+    @app.get("/api/suggestions")
+    def suggestions(request: Request, doc: Annotated[list[UUID], Query(max_length=50)] = []) -> list[str]:
+        """Example questions that fit the selected documents."""
+        with request.app.state.pool.connection() as conn:
+            return suggest(conn, doc)
 
     @app.post("/api/ask")
     def ask_question(request: Request, body: Question):

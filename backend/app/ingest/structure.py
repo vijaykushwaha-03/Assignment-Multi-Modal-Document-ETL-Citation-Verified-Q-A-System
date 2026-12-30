@@ -111,11 +111,12 @@ def period_of(column_path: list[str], title: str | None) -> tuple[str, int, date
 
 def build(conn: Connection, document_id: UUID) -> None:
     regions = conn.execute(
-        "SELECT id, page_no, type, seq, bbox, text FROM regions WHERE document_id = %s ORDER BY page_no, seq", (document_id,)).fetchall()
+        "SELECT id, page_no, type, seq, bbox, text, method FROM regions WHERE document_id = %s ORDER BY page_no, seq", (document_id,)).fetchall()
     tables = _load_tables(conn, document_id)
     conn.execute("DELETE FROM extraction_issues WHERE document_id = %s AND stage = 'structure'", (document_id,))
-    company = _describe_document(conn, document_id, regions)
-    _stitch(conn, document_id, tables, regions)
+    printed = [r for r in regions if r["method"] != "link"]
+    company = _describe_document(conn, document_id, printed)
+    _stitch(conn, document_id, tables, printed)
     _facts(conn, document_id, tables, company)
     _check_totals(conn, document_id, tables)
     _chunks(conn, document_id, regions, tables)
@@ -289,7 +290,12 @@ def _chunks(conn, document_id, regions, tables: list[TableRow]) -> None:
             ids.clear()
 
     for r in regions:
-        if r["type"] == "figure" or not r["text"].strip() or (in_margin(r) and shape(r["text"]) in repeated):
+        if r["type"] == "figure":
+            if r["method"] == "vision":  # a chart that was read. Others have no text of their own
+                flush()
+                chunks.append(("chart", list(section), r["text"], [r["id"]]))
+            continue
+        if not r["text"].strip() or (in_margin(r) and shape(r["text"]) in repeated):
             continue
         if r["type"] == "table":
             flush()

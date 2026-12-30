@@ -4,6 +4,7 @@ import logging
 from uuid import UUID
 
 from psycopg import Connection
+from psycopg.errors import DeadlockDetected
 from psycopg_pool import ConnectionPool
 
 from .storage import Storage, StoredPdf, content_hash, fingerprint
@@ -23,7 +24,7 @@ SELECT d.id, d.filename, d.company, d.title, d.fiscal_year, d.page_count, d.size
        s.statuses AS pages,
        (SELECT count(*) FROM document_tables t WHERE t.document_id = d.id) AS tables,
        (SELECT count(*) FROM facts f WHERE f.document_id = d.id) AS facts,
-       u.tokens, u.seconds, d.similar_pages,
+       u.tokens, u.seconds, u.ai_calls, u.ai_errors, d.similar_pages,
        (SELECT concat_ws(', ', o.company, COALESCE(o.title, o.filename)) FROM documents o WHERE o.id = d.similar_to) AS similar_to,
        COALESCE((SELECT jsonb_agg(jsonb_build_object('page', i.page_no, 'severity', i.severity, 'type', i.type,
                      'title', i.title, 'detail', i.detail, 'retryable', i.retryable) ORDER BY i.page_no, i.id)
@@ -41,7 +42,9 @@ CROSS JOIN LATERAL (SELECT COALESCE(bool_or(status IN ('pending', 'running')), f
                            COALESCE(bool_or(status = 'failed'), false) AS failed
                     FROM page_tasks t WHERE t.document_id = d.id AND t.page_no = 0) w
 CROSS JOIN LATERAL (SELECT COALESCE(sum(input_tokens + output_tokens), 0)::bigint AS tokens,
-                           round(COALESCE(sum(latency_ms), 0) / 1000.0)::int AS seconds
+                           round(COALESCE(sum(latency_ms), 0) / 1000.0)::int AS seconds,
+                           count(*) FILTER (WHERE provider <> 'local' AND outcome <> 'cached') AS ai_calls,
+                           count(*) FILTER (WHERE provider <> 'local' AND outcome IN ('error', 'timeout', 'rate_limited')) AS ai_errors
                     FROM usage_events e WHERE e.document_id = d.id) u
 """
 
@@ -107,6 +110,25 @@ def fill_fingerprints(pool: ConnectionPool, storage: Storage) -> None:
                 _note_similar(conn, doc["id"])
         except Exception:
             log.exception("could not fingerprint document %s", doc["id"])
+
+
+def delete(conn: Connection, document_id: UUID) -> str | None:
+    """Remove a document and everything made from it. Returns its file hash, or None if it does not exist.
+
+    Questions asked with this document selected go too, because their answers may repeat its text.
+    A worker that is still busy with it finds its task gone and drops the result.
+    """
+    for attempt in range(3):
+        try:
+            with conn.transaction():
+                conn.execute("SELECT 1 FROM page_tasks WHERE document_id = %s ORDER BY id FOR UPDATE", (document_id,))
+                row = conn.execute("DELETE FROM documents WHERE id = %s RETURNING sha256", (document_id,)).fetchone()
+                conn.execute("DELETE FROM queries WHERE %s = ANY(document_ids)", (document_id,))
+                conn.execute("DELETE FROM llm_cache WHERE document_ids IS NULL OR %s = ANY(document_ids)", (document_id,))
+            return row and row["sha256"]
+        except DeadlockDetected:  # a worker was saving at the same moment
+            if attempt == 2:
+                raise
 
 
 def list_documents(conn: Connection) -> list[dict]:

@@ -6,8 +6,8 @@ from statistics import median
 
 import pymupdf
 
-from . import ocr
-from .tables import Row, Table, Word, build_rows, find_tables, find_unit_note, join_words, union
+from . import figures, ocr
+from .tables import Row, Table, Word, build_rows, find_tables, find_unit_note, join_words, looks_missed, union
 
 MIN_OCR_CONFIDENCE = 0.80
 _FLAGS = pymupdf.TEXTFLAGS_WORDS
@@ -50,8 +50,9 @@ class PageContent:
         return [x0, y0, max(x1 - x0, 0.0005), max(y1 - y0, 0.0005)]
 
 
-def extract_page(page: pymupdf.Page, correct_ocr=None) -> PageContent:
-    """`correct_ocr(png, lines)` may re-read doubtful OCR lines and returns {index: text}."""
+def extract_page(page: pymupdf.Page, correct_ocr=None, read_figure=None) -> PageContent:
+    """`correct_ocr(png, lines)` may re-read doubtful OCR lines and returns {index: text}.
+    `read_figure(png)` may describe a picture and returns a Figure, or None when it could not be read."""
     content = PageContent("digital", page.rect.width, page.rect.height)
     words = _text_layer(page)
     chars = sum(len(w.text) for w in words)
@@ -69,12 +70,47 @@ def extract_page(page: pymupdf.Page, correct_ocr=None) -> PageContent:
     elif chars == 0 and images:
         content.issues.append(Issue("no_text", "Page has a picture but no text", "Open the page to check it."))
 
+    missed = False
     for zone in _zones(words, content.width):
-        content.regions += _zone_regions(zone)
+        regions, unsure = _zone_regions(zone, content.kind == "scanned")
+        content.regions += regions
+        missed = missed or unsure
+    if missed:
+        content.issues.append(Issue("table_unsure", "A table may not have been recognised",
+                                    "Its text is saved and can be searched, but its rows and columns are not. Open the page to check its figures."))
     if content.kind == "digital":
-        content.regions += _figures(images, content)
+        content.regions += _figures(page, images, content, read_figure)
     _check_nothing_lost(words, content)
+    _add_links(page, words, content)
     return content
+
+
+def _add_links(page: pymupdf.Page, words: list[Word], content: PageContent) -> None:
+    """Save the address behind clickable text, such as "Portfolio". The page itself never prints it."""
+    found: dict[str, tuple[list[str], Box]] = {}
+    for link in page.get_links():
+        uri = (link.get("uri") or "").strip()
+        if not re.match(r"https?://[^\s]+$", uri) or len(uri) > 1000:
+            continue
+        r = (pymupdf.Rect(link["from"]) * page.rotation_matrix) & page.rect
+        if r.is_empty:
+            continue
+        inside = [w for w in words if r.x0 <= (w.x0 + w.x1) / 2 <= r.x1 and r.y0 <= w.yc <= r.y1]
+        label = join_words(sorted(inside, key=lambda w: (round(w.yc / 4), w.x0)))
+        labels, _ = found.setdefault(uri, ([], tuple(r)))  # a link over two lines is stored as two
+        if label and label not in labels:
+            labels.append(label)
+    printed = "".join(w.text for w in words)
+    for uri, (labels, box) in sorted(found.items(), key=lambda f: (f[1][1][1], f[1][1][0])):
+        if uri.split("://")[1].rstrip("/") in printed:
+            continue
+        x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        # Next to the text it belongs to, so both end up in the same passage.
+        near = [i for i, g in enumerate(content.regions) if g.type != "figure" and g.box[0] - 2 <= x <= g.box[2] + 2 and g.box[1] - 2 <= y <= g.box[3] + 2]
+        at = near[-1] + 1 if near else len(content.regions)
+        while at < len(content.regions) and content.regions[at].method == "link":
+            at += 1
+        content.regions.insert(at, Region("text", box, f"Link: {' '.join(labels) or 'picture'}: {uri}", "link"))
 
 
 def _text_layer(page: pymupdf.Page) -> list[Word]:
@@ -122,19 +158,21 @@ def _zones(words: list[Word], width: float) -> list[list[Word]]:
     return [z for z in (top, [w for w in rest if w.x0 < x], [w for w in rest if w.x0 >= x], bottom) if z]
 
 
-def _zone_regions(words: list[Word]) -> list[Region]:
+def _zone_regions(words: list[Word], scanned: bool) -> tuple[list[Region], bool]:
+    """The regions, and whether some rows look like a table that was not recognised."""
     rows = build_rows(words)
     if not rows:
-        return []
+        return [], False
     body = median(w.size for w in words)
     regions: list[Region] = []
     start = 0
-    for first, last, table in find_tables(rows):
+    tables = find_tables(rows)
+    for first, last, table in tables:
         regions += _prose(rows[start:first], body)
         _describe(table, regions)
         regions.append(Region("table", table.box, table_text(table), *_quality(table.words), table=table))
         start = last + 1
-    return regions + _prose(rows[start:], body)
+    return regions + _prose(rows[start:], body), looks_missed(rows, tables, scanned)
 
 
 def _describe(table: Table, before: list[Region]) -> None:
@@ -212,15 +250,23 @@ def _quality(words: list[Word]) -> tuple[str, float | None]:
     return ("vision" if "vision" in methods else "ocr"), round(sum(w.conf for w in words) / len(words), 3)
 
 
-def _figures(images: list[pymupdf.Rect], content: PageContent) -> list[Region]:
+def _figures(page: pymupdf.Page, images: list[pymupdf.Rect], content: PageContent, read_figure) -> list[Region]:
+    """Every chart is either read or reported. Photos and logos are kept as figures without text."""
     out = []
-    page_rect = pymupdf.Rect(0, 0, content.width, content.height)
-    for r in images:
-        r = r & page_rect
-        if r.is_empty or abs(r) < 0.03 * abs(page_rect):
-            continue
-        below = [x for x in content.regions if x.type != "table" and 0 <= x.box[1] - r.y1 < 40 and len(x.text) < 300]
-        out.append(Region("figure", tuple(r), below[0].text if below else ""))
+    for box in figures.find(page, images, [x.box for x in content.regions if x.type == "table"]):
+        below = [x for x in content.regions if x.type != "table" and 0 <= x.box[1] - box.y1 < 40 and len(x.text) < 300]
+        caption = below[0].text if below else ""
+        figure = read_figure(figures.picture(page, box)) if read_figure else None
+        if figure is None:
+            content.issues.append(Issue("chart_unread", "A chart or picture was not read", "The AI service could not read it now. Retry the page later. The text on the page is saved.",
+                                        retryable=True))
+            out.append(Region("figure", tuple(box), caption))
+        elif figure.kind == "other":
+            out.append(Region("figure", tuple(box), caption))
+        else:
+            out.append(Region("figure", tuple(box), figures.as_text(figure, caption), "vision"))
+            if figure.kind == "chart" and not figure.values_printed:
+                content.issues.append(Issue("chart_read", "Chart values are approximate", "The AI read them from the picture. Compare them with the chart if you rely on them."))
     return out
 
 

@@ -23,6 +23,9 @@ export interface Doc {
   facts: number;
   tokens: number;
   seconds: number;
+  /** Missing when the backend is older than the interface. */
+  aiCalls?: number;
+  aiErrors?: number;
   issues: Issue[];
   /** Another document that shares most of its pages with this one. */
   similarTo?: string;
@@ -50,6 +53,11 @@ export interface Citation {
   label: string;
 }
 
+/** Something extracted from a document, and where it was read. */
+export interface Entity { name: string; detail: string; page: number; box: Box }
+
+export interface Entities { tables: Entity[]; charts: Entity[]; metrics: Entity[]; organisations: Entity[] }
+
 export interface Claim {
   text: string;
   citations: Citation[];
@@ -67,12 +75,16 @@ export type AskEvent =
 
 export interface Api {
   readonly demo: boolean;
-  readonly suggestions: string[];
+  /** Example questions that fit these documents, best first. */
+  suggest(docIds: string[]): Promise<string[]>;
   subscribeDocs(listener: (docs: Doc[]) => void, onConnection: (connected: boolean) => void): () => void;
   /** Retries one page, or everything that failed when `page` is omitted. */
   retry(docId: string, page?: number): Promise<void>;
+  /** Deletes the document and the saved questions and answers about it. */
+  remove(docId: string): Promise<void>;
   /** Resolves to a message for the user, if there is something to say. */
   upload(file: File): Promise<string | undefined>;
+  entities(docId: string): Promise<Entities>;
   getPage(docId: string, page: number): Promise<PageData>;
   ask(question: string, docIds: string[], signal: AbortSignal): AsyncIterable<AskEvent>;
 }

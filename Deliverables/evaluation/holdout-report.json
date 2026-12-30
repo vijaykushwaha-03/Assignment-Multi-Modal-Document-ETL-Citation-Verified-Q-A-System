@@ -1,5 +1,5 @@
 {
-  "run_at": "2026-12-30T22:44:53",
+  "run_at": "2026-12-30T23:46:37",
   "model": "gpt-6-2-sol",
   "passed": 8,
   "total": 11,
@@ -15,13 +15,13 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "QUALCOMM Incorporated reported total assets of $49,014 million at the end of fiscal 2022."
+        "Qualcomm's total assets at the end of fiscal 2022 were $49,014 million."
       ],
       "retrieval": [
         1,
         1
       ],
-      "seconds": 4.0
+      "seconds": 7.7
     },
     {
       "id": "held-amazon-tech-content",
@@ -30,13 +30,13 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "Amazon.com, Inc. reported $73,213 million in technology and content operating expenses for fiscal 2022."
+        "For fiscal 2022, Amazon spent $73,213 million on technology and content."
       ],
       "retrieval": [
         1,
         1
       ],
-      "seconds": 26.2
+      "seconds": 14.7
     },
     {
       "id": "held-qualcomm-long-term-debt",
@@ -51,7 +51,7 @@
         1,
         1
       ],
-      "seconds": 23.9
+      "seconds": 111.6
     },
     {
       "id": "held-apple-liabilities-change",
@@ -60,13 +60,13 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "Apple Inc.’s total liabilities increased by 4.9% from fiscal 2021 to fiscal 2022."
+        "Apple's total liabilities experienced an increase of 4.9% from 2021 to 2022."
       ],
       "retrieval": [
         1,
         1
       ],
-      "seconds": 5.2
+      "seconds": 52.5
     },
     {
       "id": "held-lowest-net-income",
@@ -77,16 +77,13 @@
         "amazon-annual-report-2022 page 48 not cited"
       ],
       "answer": [
-        "Amazon.com, Inc. reported a net income of -$2,722 million in fiscal 2022.",
-        "Advanced Micro Devices, Inc. reported net income of $1,320 million in fiscal 2022.",
-        "Apple Inc. reported net income of $99,803 million in fiscal 2022.",
-        "QUALCOMM Incorporated reported net income of $12,936 million in fiscal 2022."
+        "Amazon.com, Inc. reported a net income of -$2,722 million for fiscal 2022."
       ],
       "retrieval": [
-        1,
+        0,
         1
       ],
-      "seconds": 38.4
+      "seconds": 22.3
     },
     {
       "id": "held-amd-net-income-direction",
@@ -98,14 +95,14 @@
         "answer lacks $12,936 million"
       ],
       "answer": [
-        "For Advanced Micro Devices, Inc., net income experienced a decrease of 58.3% from fiscal 2021 to fiscal 2022.",
-        "For QUALCOMM Incorporated, net income experienced an increase of 43.0% from fiscal 2021 to fiscal 2022."
+        "Advanced Micro Devices, Inc. net income experienced a decrease of 58.3% from fiscal 2021 to fiscal 2022.",
+        "QUALCOMM Incorporated net income experienced an increase of 43.0% from fiscal 2021 to fiscal 2022."
       ],
       "retrieval": [
         2,
         2
       ],
-      "seconds": 27.4
+      "seconds": 33.7
     },
     {
       "id": "held-scan-ruys",
@@ -120,7 +117,7 @@
         1,
         1
       ],
-      "seconds": 24.2
+      "seconds": 22.8
     },
     {
       "id": "held-scan-filter-rods",
@@ -134,10 +131,10 @@
         "I can't answer this from the selected documents. CIGFIL is not in the selected documents."
       ],
       "retrieval": [
-        0,
+        1,
         1
       ],
-      "seconds": 3.9
+      "seconds": 63.6
     },
     {
       "id": "held-trap-old-year",
@@ -152,7 +149,7 @@
         0,
         0
       ],
-      "seconds": 10.4
+      "seconds": 3.6
     },
     {
       "id": "held-trap-other-company",
@@ -167,7 +164,7 @@
         0,
         0
       ],
-      "seconds": 2.0
+      "seconds": 27.3
     },
     {
       "id": "held-trap-forecast",
@@ -176,13 +173,13 @@
       "passed": true,
       "problems": [],
       "answer": [
-        "I can't answer this from the selected documents. No 2027 figure for revenue was found for Amazon.com, Inc."
+        "I can't answer this from the selected documents. Amazon's revenue in 2027 is not mentioned in the evidence."
       ],
       "retrieval": [
         0,
         0
       ],
-      "seconds": 4.1
+      "seconds": 13.5
     }
   ]
 }

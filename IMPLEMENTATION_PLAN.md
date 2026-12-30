@@ -1,6 +1,6 @@
 # Implementation Plan
 
-Companion to [ARCHITECTURE.md](ARCHITECTURE.md). Work is split into 9 phases of small steps. Each phase ends with something you can run and a **done when** check.
+Companion to [ARCHITECTURE.md](Deliverables/ARCHITECTURE.md). Work is split into 9 phases of small steps. Each phase ends with something you can run and a **done when** check.
 
 **Rule:** do not start a phase until the previous check passes. A bad table found in Phase 2 is a parser fix; found in Phase 6, it looks like an LLM problem.
 
@@ -43,7 +43,7 @@ backend/
     qa/               planner.py, retrieve.py, evidence.py, answer.py, verify.py
   migrations/         numbered .sql files
   tests/
-eval/                 questions.yaml, holdout.yaml, run.py
+Deliverables/evaluation/  questions.yaml, holdout.yaml, run.py
 frontend/             React UI
 ```
 
@@ -178,7 +178,7 @@ The original sample data is still available by adding `?demo` to the address.
 - [x] 7.1 Grow the corpus to 5-15 documents, including one scanned
 - [x] 7.2 Write 19 questions, with answers read from the PDFs **by hand**
 - [x] 7.3 Add checks: value, unit, cited page, cited document, refusal
-- [x] 7.4 `python eval/run.py` prints a report and exits non-zero on failure
+- [x] 7.4 `python Deliverables/evaluation/run.py` prints a report and exits non-zero on failure
 - [x] 7.5 Report retrieval and answer results separately
 - [x] 7.6 Check for overfitting with 11 held-out questions (`--holdout`) that are never used for tuning
 
@@ -213,9 +213,12 @@ The original sample data is still available by adding `?demo` to the address.
 
 - [ ] 9.1 Docker Compose
 - [ ] 9.2 Live deployment, only where background workers can run reliably
-- [ ] 9.3 Chart descriptions, marked approximate
+- [x] 9.3 Chart reading, values marked approximate
 - [x] 9.4 Second LLM provider for outages: Coarena first, Gemini as fallback
 - [x] 9.5 Duplicate detection by page content, and reuse of embeddings for equal passages
+- [x] 9.6 OpenAI, Claude and Gemini found by their key in `.env`; token budgets and daily limits
+- [x] 9.7 Extracted data (tables, charts, metrics, organisations) in the Library
+- [x] 9.8 Complex tables measured on PubTabNet; unrecognised tables are flagged
 
 ## If time runs short
 

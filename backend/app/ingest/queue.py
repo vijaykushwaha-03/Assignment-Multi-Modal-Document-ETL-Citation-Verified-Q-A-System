@@ -119,3 +119,13 @@ def retry(conn: Connection, document_id: UUID, page_no: int | None) -> int:
     return conn.execute(
         f"UPDATE page_tasks SET status = 'pending', attempt = 0, run_after = now(), last_error = NULL, priority = 10"
         f" WHERE document_id = %(doc)s AND {allowed}", {"doc": document_id, "page": page_no}).rowcount
+
+
+def read_again(conn: Connection, name: str) -> list[str]:
+    """Queue every page of finished documents again. Returns the file names."""
+    rows = conn.execute(
+        "UPDATE page_tasks t SET status = 'pending', attempt = 0, run_after = now(), last_error = NULL, priority = 10 FROM documents d"
+        " WHERE d.id = t.document_id AND t.stage = 'extract' AND strpos(lower(d.filename), lower(%s)) > 0"
+        " AND NOT EXISTS (SELECT 1 FROM page_tasks x WHERE x.document_id = d.id AND x.status IN ('pending', 'running'))"
+        " RETURNING d.filename", (name,)).fetchall()
+    return sorted({r["filename"] for r in rows})

@@ -6,30 +6,15 @@ import time
 
 import httpx
 import pytest
-from app.config import get_settings
-from app.llm.client import LLM, LLMError, Schema
+from app.llm.client import LLMError, Schema
 from app.llm.limiter import Limiter, RateLimited
 from pydantic import SecretStr
+
+from conftest import make_pdf
 
 
 class Reply(Schema):
     answer: str
-
-
-@pytest.fixture
-def pool(client, db):
-    db.execute("TRUNCATE llm_calls")
-    db.execute("TRUNCATE llm_pause")
-    return client.app.state.pool
-
-
-@pytest.fixture
-def make_llm(pool):
-    def build(handler, **settings):
-        s = get_settings().model_copy(update={"llm_model": "main", "llm_fallback_model": "backup", "llm_base_url": "https://one.test/v1",
-                                                 "llm_fallback_base_url": None, "llm_fallback_api_key": None, **settings})
-        return LLM(s, pool, httpx.MockTransport(handler))
-    return build
 
 
 def ok(text='{"answer": "yes"}'):
@@ -66,7 +51,7 @@ def test_long_429_is_reported_not_slept(make_llm):
         ask(llm, max_wait=2)
     assert error.value.retry_after == 900 and time.monotonic() - started < 2
     with pytest.raises(RateLimited):  # every other process now waits as well
-        Limiter(llm.pool, 10, 2, 4, "one.test").acquire(True, 0)
+        Limiter(llm.pool, 10, 2, 4, llm.targets[0].provider.account).acquire(True, 0)
 
 
 def test_invalid_reply_is_repaired_once(make_llm):
@@ -83,10 +68,10 @@ def test_fallback_model_is_used(make_llm):
         models.append(json.loads(r.content)["model"])
         return httpx.Response(503) if models[-1] == "main" else ok()
 
-    assert ask(make_llm(handler)) == "yes" and models == ["main", "backup"]
+    assert ask(make_llm(handler, llm_fallback_model="backup")) == "yes" and models == ["main", "backup"]
 
 
-SECOND = {"llm_fallback_base_url": "https://two.test/v1", "llm_fallback_api_key": SecretStr("second-key")}
+SECOND = {"llm_fallback_model": "backup", "llm_fallback_base_url": "https://two.test/v1", "llm_fallback_api_key": SecretStr("second-key")}
 
 
 @pytest.mark.parametrize("limit", [
@@ -113,12 +98,12 @@ def test_rate_limited_provider_is_replaced_at_once(make_llm, db, limit):
 def test_rate_limit_is_reported_when_the_second_provider_is_down(make_llm):
     llm = make_llm(lambda r: httpx.Response(429, headers={"retry-after": "40"}) if r.url.host == "one.test" else httpx.Response(500), **SECOND)
     with pytest.raises(RateLimited):  # a page then waits in the queue instead of failing
-        ask(llm)
+        ask(llm, max_wait=5)
 
 
 def test_error_when_every_model_fails(make_llm):
     with pytest.raises(LLMError):
-        ask(make_llm(lambda _: httpx.Response(500)))
+        ask(make_llm(lambda _: httpx.Response(500), llm_fallback_model="backup"))
 
 
 def test_budget_is_reserved_for_questions(pool):
@@ -158,3 +143,43 @@ def test_concurrency_limit_is_shared(pool, db):
         limiters[1].acquire(False, 0)  # ingestion may only use one of the two slots
     db.execute("UPDATE llm_calls SET lease_until = now() - interval '1 second' WHERE id = %s", (slot,))
     limiters[1].acquire(False, 0)  # a crashed caller does not hold its slot for ever
+
+
+def test_reply_is_not_cached_when_the_document_is_deleted_meanwhile(make_llm, upload, client, db):
+    doc = upload(make_pdf(1)).json()["id"]
+
+    def handler(_):
+        client.delete(f"/api/documents/{doc}")
+        return ok()
+
+    assert ask(make_llm(handler), document_id=doc) == "yes"
+    assert db.execute("SELECT count(*) FROM llm_cache").fetchone()[0] == 0
+
+
+def test_cached_reply_remembers_its_documents(make_llm, upload, db):
+    doc = upload(make_pdf(1)).json()["id"]
+    query = db.execute("INSERT INTO queries (question, document_ids) VALUES ('q', %s::uuid[]) RETURNING id", ([doc],)).fetchone()[0]
+    ask(make_llm(lambda _: ok()), query_id=query)
+    assert db.execute("SELECT document_ids::text[] FROM llm_cache").fetchone()[0] == [doc]
+
+
+def test_busy_provider_is_waited_for_when_the_other_one_fails(make_llm, monkeypatch):
+    monkeypatch.setattr("app.llm.client.SWITCH_AFTER", 0.3)
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.host)
+        if request.url.host == "two.test":
+            return httpx.Response(503)
+        return httpx.Response(429, headers={"retry-after": "1"}) if len(seen) == 1 else ok()
+
+    assert ask(make_llm(handler, **SECOND)) == "yes"
+    assert seen == ["one.test", "two.test", "one.test"]
+
+
+def test_a_very_long_wait_is_checked_again_after_a_minute(make_llm, db):
+    llm = make_llm(lambda _: httpx.Response(429, headers={"retry-after": "3600"}))
+    with pytest.raises(RateLimited):
+        ask(llm, max_wait=1)
+    left = db.execute("SELECT extract(epoch FROM paused_until - clock_timestamp())::float8 FROM llm_pause").fetchone()[0]
+    assert 50 < left <= 60

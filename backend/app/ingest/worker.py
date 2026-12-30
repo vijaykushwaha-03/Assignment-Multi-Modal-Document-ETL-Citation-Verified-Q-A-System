@@ -1,6 +1,8 @@
 """Background worker. Start as many as you like: python -m app.ingest.worker
 
 --until-idle exits when the queue is empty.
+--read-again NAME first queues every page of the documents whose file name contains NAME. Use it
+after the extraction code has improved, because uploading the same file again changes nothing.
 """
 
 import argparse
@@ -19,11 +21,12 @@ from ..config import get_settings
 from ..llm.client import LLM, LLMError, Schema
 from ..llm.limiter import RateLimited
 from ..storage import Storage
-from . import embed, queue, structure
+from . import embed, figures, queue, structure
 from .extract import PageContent, extract_page
 
 log = logging.getLogger("worker")
 EMBED_BATCH = 32
+MAX_POSTPONE = 900  # check again after 15 minutes at the latest, because a new key or more credit may be there
 
 
 # The model gives the same vector for the same input, so copy it from any document that has it.
@@ -78,7 +81,8 @@ class Worker:
         except queue.LostLease as exc:
             log.warning("lost lease, result dropped: %s", exc)
         except RateLimited as exc:
-            self._settle(task, lambda conn: queue.postpone(conn, task, exc.retry_after, str(exc)))
+            wait = min(exc.retry_after, MAX_POSTPONE)
+            self._settle(task, lambda conn: queue.postpone(conn, task, wait, str(exc)))
         except Exception as exc:
             log.exception("failed: %s page %s attempt %s", task.stage, task.page_no, task.attempt)
             self._usage(task, started, "error")
@@ -108,19 +112,22 @@ class Worker:
 
     def _usage(self, task, started: float, outcome: str) -> None:
         with self.pool.connection() as conn:
-            conn.execute("INSERT INTO usage_events (document_id, page_no, stage, latency_ms, outcome) VALUES (%s, %s, %s, %s, %s)",
-                         (task.document_id, task.page_no, task.stage, round((time.monotonic() - started) * 1000), outcome))
+            conn.execute("INSERT INTO usage_events (document_id, page_no, stage, latency_ms, outcome) SELECT id, %s, %s, %s, %s FROM documents WHERE id = %s",
+                         (task.page_no, task.stage, round((time.monotonic() - started) * 1000), outcome, task.document_id))
 
     # ------------------------------------------------------------ stages
 
     def _extract(self, task) -> None:
         with self.pool.connection() as conn:
-            sha256 = conn.execute("SELECT sha256 FROM documents WHERE id = %s", (task.document_id,)).fetchone()["sha256"]
-        path = self.storage.pdf_path(sha256)
-        if not path.exists():
-            raise PermanentError("The stored PDF file is missing.")
-        with pymupdf.open(path) as pdf:
-            content = extract_page(pdf[task.page_no - 1], lambda png, lines: self._read_again(task, png, lines))
+            row = conn.execute("SELECT sha256 FROM documents WHERE id = %s", (task.document_id,)).fetchone()
+        if row is None:
+            raise queue.LostLease("the document was deleted")
+        try:
+            data = self.storage.pdf_path(row["sha256"]).read_bytes()  # an open file could not be deleted on Windows
+        except FileNotFoundError:
+            raise PermanentError("The stored PDF file is missing.") from None
+        with pymupdf.open(stream=data, filetype="pdf") as pdf:
+            content = extract_page(pdf[task.page_no - 1], lambda png, lines: self._read_again(task, png, lines), lambda png: self._read_figure(task, png))
         with self.pool.connection() as conn:
             queue.check_owner(conn, task)
             save_page(conn, task.document_id, task.page_no, content)
@@ -130,12 +137,24 @@ class Worker:
         if self.llm is None:
             return {}
         listing = "\n".join(f"{i}: {t}" for i, t in list(lines.items())[:60])
+        reply = self._look(task, OcrLines, OCR_PROMPT, f"Lines to check:\n{listing}", "vision", png)
+        # Without a reply the OCR text is kept; the page is flagged and can be retried.
+        return {x.line: x.text for x in reply.lines if x.line in lines} if reply else {}
+
+    def _read_figure(self, task, png: bytes) -> figures.Figure | None:
+        return self.llm and self._look(task, figures.Figure, figures.PROMPT, "Read this picture.", "chart", png)
+
+    def _look(self, task, reply, prompt: str, user: str, stage: str, png: bytes):
+        """Ask about a picture. None means it is not possible now, and the rest of the page must not wait for it."""
         try:
-            reply = self.llm.complete(OcrLines, OCR_PROMPT, f"Lines to check:\n{listing}", stage="vision", image_png=png,
-                                      document_id=task.document_id, page_no=task.page_no, interactive=False)
+            return self.llm.complete(reply, prompt, user, stage=stage, image_png=png, document_id=task.document_id, page_no=task.page_no,
+                                     interactive=False, max_output=3000)
         except LLMError:
-            return {}  # keep the OCR text; the page is flagged and can be retried
-        return {x.line: x.text for x in reply.lines if x.line in lines}
+            return None
+        except RateLimited as exc:
+            if exc.daily:
+                return None
+            raise  # a short wait: the page goes back to the queue
 
     def _structure(self, task) -> None:
         with self.pool.connection() as conn:
@@ -194,12 +213,17 @@ def save_page(conn, document_id, page_no: int, content: PageContent) -> None:
 def main() -> None:
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--until-idle", action="store_true")
-    until_idle = args.parse_args().until_idle
+    args.add_argument("--read-again", metavar="NAME")
+    options = args.parse_args()
+    until_idle = options.until_idle
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = get_settings()
     db.migrate(settings.database_url)
     with db.create_pool(settings.database_url, max_size=3) as pool:
+        if options.read_again:
+            with pool.connection() as conn:
+                log.info("reading again: %s", ", ".join(queue.read_again(conn, options.read_again)) or "no finished document has this name")
         worker = Worker(pool, Storage(settings.storage_dir), LLM(settings, pool))
         log.info("worker %s started", worker.id)
         while True:

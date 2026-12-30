@@ -29,7 +29,7 @@ flowchart LR
   OBJ[(Object storage<br/>PDFs, page images)]
   W[Ingestion workers x N]
   LIM[Rate limiter<br/>shared budget]
-  LLM[Coarena API<br/>fallback: Gemini]
+  LLM[AI services with a key<br/>tried in order]
   LOC[Local models<br/>OCR + embeddings]
 
   UI -->|upload, ask| API
@@ -52,7 +52,7 @@ flowchart LR
 | PDF parsing | PyMuPDF | Text with coordinates, fast page rendering | Vision LLM on every page: slow and burns quota |
 | OCR | RapidOCR (local) | No API quota, returns boxes and confidence | Cloud OCR: cost and rate limits |
 | Embeddings | `bge-small-en-v1.5`, local, 384 dimensions | Ingestion does not consume API quota | API embeddings: rate limits dominate ingest time |
-| LLM | Coarena API: `gpt-6-2-sol`. Fallback at a second provider, Gemini: `gemini-3.5-flash-lite` | Both have a free tier and an OpenAI-compatible API, with JSON schema and vision (section 8.1) | Provider code spread through the app: base URL, key and model are configuration only |
+| LLM | Any of OpenAI, Claude, Gemini or an OpenAI-compatible service, found by its key in `.env`. Measured with Coarena `gpt-6-2-sol` and Gemini `gemini-3.5-flash-lite` | One key is enough, and each extra key is a fallback (section 8.1) | A vendor SDK for each service: retries inside an SDK would bypass the shared budget |
 
 PyMuPDF is AGPL/commercial licensed. A closed-source product needs a licence, or a switch to `pypdfium2` + `pdfplumber`.
 
@@ -86,7 +86,8 @@ Details that matter:
 - **Multi-column text** is split at the gutter, then read top to bottom within each column. Naive extraction interleaves columns into nonsense.
 - **Tables** are found from word positions, not ruling lines, because most financial tables have no lines. A table is a run of rows with a label on the left and values that share right edges. The same code reads digital pages and OCR output.
 - **The vision model never replaces boxes.** It re-reads the text of doubtful OCR lines, and the OCR box is kept, so citations stay exact. If the call fails, the OCR text stays and the page keeps its warning.
-- **Figures** are stored as a region with a caption. Values inside charts are not read (section 11).
+- **Charts and pictures.** Charts are often drawn with lines, not stored as images. So a page is searched for both: images, and drawings with slanted lines, curves, or bars of different length. Shaded table rows do not match. A vision model reads each figure that covers at least 3% of the page (up to 3 a page) into a title, axes, series and values.
+- **Chart values never become facts.** They are estimates, so they are stored as a passage of their own, tied to the figure's box. The page is flagged, and a claim that cites a chart always carries the warning "approximate", added by code. If the AI service cannot be reached, the page is still finished, and the unread figure is flagged with a retry button.
 
 ### 3.1 Duplicate documents
 
@@ -101,6 +102,12 @@ Details that matter:
 - **Equal passages.** If a passage and its section heading are already embedded in any document, the vector is copied. The passage keeps its own document, page and box, so citations stay correct.
 - **Simultaneous uploads.** Both hashes are unique in the database, so two copies uploaded at the same moment still give one document.
 - **Cost.** 1 to 2 seconds for each upload of 80 to 120 pages.
+
+**Deleting.** `DELETE /api/documents/{id}` removes the document and everything extracted from it in one transaction, then its PDF and page images. Saved questions that had the document selected are removed too, because their answers may repeat its text. Cached AI replies record which documents they are about (`llm_cache.document_ids`), so they go as well. A worker that is still busy with the document finds its task gone and drops the result. Text already sent to an AI provider cannot be recalled.
+
+**Links.** The address behind clickable text is saved as its own region, next to the text it belongs to. An answer may contain a web address only if it matches the cited evidence exactly. A changed link makes a page different for duplicate detection.
+
+**Suggested questions.** `GET /api/suggestions` builds them from the selected documents' own figures, years and headings, with no AI call. Companies are compared only for a year that at least two of them report.
 
 ### 3.2 Checkpointing
 
@@ -140,10 +147,13 @@ The query is shortened. Ordering by pages already running gives each document a 
 | Failure | Action |
 |---|---|
 | 429 rate limit | Wait for `Retry-After`; does **not** consume the retry budget |
+| Daily limit or credit used up | The other services take over at once. The key is tried again every 15 minutes. If no service is left, a page keeps its OCR text and gets a warning, and a question gets a message with the reset time |
+| Key rejected (401, 403) | Next service. If every key is rejected, the message says to check `.env` |
 | 429 `concurrency_limit_exceeded` | Same handling. The limiter holds one of 2 shared slots for each call, but the provider can count a call a little longer than we do |
 | LLM timeout or 5xx | Same request to the fallback provider |
-| Main provider limited or its budget used up | Wait at most 3 seconds, then use the fallback provider |
-| Invalid JSON from LLM | One repair attempt, then the fallback model |
+| Main provider limited or its budget used up | Wait at most 3 seconds, then use the next service. If none can answer, wait for the one that is free first |
+| Invalid JSON from LLM | One repair attempt, then the next service |
+| Reply cut off by the output limit | Asked once more with twice the room |
 | Any other page error | Exponential backoff with jitter, up to 5 attempts, then `failed` with the reason shown |
 | Encrypted or invalid PDF | Reject at upload with a clear message |
 
@@ -161,6 +171,8 @@ An `extraction_issues` row stores severity, page, type and message. Warnings on 
 | Unparseable cell | A value contains digits but does not parse; raw text is kept |
 | Dropped text | Fewer than 95% of the page's characters were stored |
 | Broken table | Rows under "X:" do not add up to "Total X" |
+| Table not recognised | Rows with aligned columns and numbers that were not saved as a table |
+| Chart not read, or read with estimates | The vision model could not be reached, or no values are printed on the chart |
 
 Stitching preserves each row's original page, so a citation to a two-page table opens the page where the row really is.
 
@@ -184,7 +196,8 @@ erDiagram
 |---|---|
 | `documents` | sha256, filename, company, fiscal_year, page_count. Status is computed from the tasks, so it cannot disagree with them |
 | `regions` | document_id, page_no, type (heading/text/table/figure), **bbox**, confidence, method |
-| `chunks` | regions, section_path, text, tsvector, embedding |
+| `page_tasks` | document_id, page_no, stage, status, attempt, lease. One table holds both kinds of work: `page_no` 0 means a step for the whole document (`structure`, `embed`), and (document_id, stage, page_no) is unique |
+| `chunks` | regions, kind (prose, table summary, chart), section_path, text, tsvector, embedding |
 | `table_cells` | table_id, row, col, row_path, column_path, raw_text, bbox |
 | `facts` | company, metric_raw, metric_key, period, **value (numeric)**, unit, scale, cell_id |
 | `usage_events` | document_id or query_id, stage, provider, tokens in/out, latency, outcome |
@@ -245,6 +258,7 @@ flowchart TD
 - **No reranker.** Fused ranks found every expected page in the main evaluation set and 8 of 9 in the held-out set (section 10). A local reranker would add seconds per question on a CPU. It is the first thing to add if retrieval recall drops.
 - **Several rows, one metric.** "R&D" also appears in tax and segment tables. The consolidated statement wins, then the newest report. If two reports differ for the same year, both values are shown.
 - **Balanced retrieval:** for cross-document questions, search runs **per document**, so one long filing cannot fill every slot.
+- **Short documents are read whole.** If at most 3 documents are searched, one with up to 6,000 characters, such as a resume, is given to the model in full and in order. A search could miss a part, and the cost is small.
 - **Table summaries are embedded too** (title, headers, row labels), so tables can be found semantically and then read exactly.
 
 ### 5.3 Worked example
@@ -274,7 +288,7 @@ The LLM must return structured claims, not free text:
 | 2. Scope | Document is among those the user selected | Reject claim |
 | 3. Numbers | Every number in the text matches cited evidence or a recorded calculation, after unit normalisation | Reject claim |
 | 4. Company, year, direction | Company and year in the claim match the cited evidence, and "rose" or "fell" matches the sign of the calculation | Reject claim |
-| 5. Quote (prose) | The supporting quote is printed in the cited passage, word for word | Reject claim |
+| 5. Quote (prose) | The supporting quote is printed in the cited passage or runs on from the heading above it, word for word | Reject claim |
 | 6. Support | A second LLM call checks that the evidence fully supports each claim. No verdict counts as no | Reject claim |
 
 If every claim is rejected, the model gets one more attempt with the reasons. After that, the system refuses.
@@ -285,8 +299,10 @@ Checks 1-5 are deterministic. Check 6 is probabilistic, and is the weakest link:
 
 **Refusal is decided at two gates**, not left to the prompt:
 
-- **Before generation:** the company is not uploaded, the figure does not exist for that year, or the best passage has a similarity below 0.55. The answering model is not called.
+- **Before generation:** the company is not uploaded, or the figure does not exist for that year. The answering model is not called.
 - **After generation:** the model finds no answer in the evidence, or no claims survive verification.
+
+There is no similarity cut-off. One was tried and removed: on a resume, "education", which it lists, scored 0.50, and "prime minister of India" scored 0.54. So the score cannot tell whether a document has the answer, and the cut-off hid correct passages.
 
 The refusal names the gap: *"I can't answer this from the uploaded documents: no 2023 figures were found for Company A."* If some parts are supported, the system gives a clearly labelled partial answer.
 
@@ -296,7 +312,7 @@ The refusal names the gap: *"I can't answer this from the uploaded documents: no
 
 ## 7. Frontend
 
-**Library:** status per stage, pages complete (`36/50`), tables and entities found, issue count, token use, and retry controls.
+**Library:** status per stage, pages complete (`36/50`), issues, token use, failed AI calls, and retry controls. "Extracted data" lists the tables, charts, metrics with their years, and organisations found in a document. Each entry opens its page with the source highlighted.
 
 **Workspace (split screen):**
 
@@ -308,11 +324,13 @@ Pages are server-rendered images with an overlay. Digital and scanned pages then
 
 ## 8. Rate limits, cost and observability
 
-- **Shared budget per provider.** Calls in the last minute and the concurrency slots live in Postgres, so every worker and API process respects the same limits. A 429 pauses that provider for all of them, for the time it asks. If a daily quota is used up, it is tried again after an hour. A crashed process gives its slot back after 2 minutes.
+- **Shared budget per key.** Requests per minute, tokens per minute, tokens per day and concurrent calls are counted in Postgres, so every worker and API process respects the same limits. A new key starts with a budget of its own. A crashed process gives its slot back after 2 minutes.
+- **Tokens are reserved before a call.** The estimate is the prompt plus the largest allowed reply. The real number replaces it afterwards. The defaults are 60,000 tokens a minute and no daily limit; both are settings.
+- **Small output limit.** Some services count the largest allowed reply, not the real one. The longest text reply measured was 785 tokens, so the limit is 1,500, and 3,000 for pictures.
+- **Two kinds of 429.** "Too many a minute" pauses the key for the time asked, but at most a minute before the next check. "Used up for today" is recognised by its error code and handled as in section 3.3.
 - **Interactive traffic first.** Part of the budget is reserved for questions, so a large upload cannot block Q&A.
 - **Spend fewer calls:** local OCR and embeddings, vision only for doubtful OCR lines, cached responses, and capped evidence size.
-- **Fallback provider.** If the main provider fails or is limited, the same request goes to a different company's service with its own key and budget. So one outage or account limit does not stop the app. Each key is only sent to its own provider.
-- **Not built:** a token budget. This provider limits requests, not tokens. A provider with token limits would need an estimate reserved before each call.
+- **Fallback.** If a service fails or is limited, the same request goes to the next one, with its own key and budget. So one outage or account limit does not stop the app. Each key is only sent to its own service.
 
 | Per document | Per query |
 |---|---|
@@ -320,17 +338,26 @@ Pages are server-rendered images with an overlay. Digital and scanned pages then
 | Processing time by page and stage | Latency of each LLM call, and in total |
 | Failures and rate-limit waits, pages flagged | Claims accepted and rejected with reasons, refusal reason |
 
-All of it is in `usage_events`, `queries` and `claims`. The UI shows tokens and time for each document and each answer. The models used are free, so tokens are recorded instead of a price.
+All of it is in `usage_events`, `queries` and `claims`. The UI shows tokens and time for each document and each answer, and how many AI calls failed for a document. Tokens are recorded instead of a price, because the measured models are on free tiers.
 
 A rising claim-rejection rate is the most useful quality alarm. It exposes a bad model or prompt change before users report it.
 
-### 8.1 LLM provider: what was tested
+### 8.1 AI services
 
-Both orders were measured (section 10). Coarena is first because its model answered more questions. Adding Gemini needed new settings, a budget per provider, and reading the wait time from its error body.
+| Key in `.env` | Service | Default model | Tested |
+|---|---|---|---|
+| `LLM_API_KEY` with `LLM_BASE_URL` and `LLM_MODEL` | Any OpenAI-compatible API | None | With Coarena, real calls |
+| `GEMINI_API_KEY` | Gemini | `gemini-3.5-flash-lite` | Real calls |
+| `OPENAI_API_KEY` | OpenAI | `gpt-6.2-sol` | Request format only, against a mock |
+| `ANTHROPIC_API_KEY` | Claude, through its own Messages API | `claude-opus-5-6` | Request format only, against a mock |
+
+Adding a key is enough: the service is found at startup. `LLM_ORDER` sets which one is tried first. `python -m app.llm.check` lists the services found and sends each one a tiny question. OpenAI and Claude have not been called with a real key yet, because none was available.
+
+Both orders of Coarena and Gemini were measured (section 10). Coarena is first because its model answered more questions.
 
 Keys are read from `.env`, which git ignores. They never reach the browser, logs or documentation.
 
-**Gemini**, tested with the app's real request format: an answerable question, a trap, and two unclear lines on a real scan.
+What the tests of the two free services showed. **Gemini**, tested with the app's real request format: an answerable question, a trap, and two unclear lines on a real scan.
 
 | Model | Result |
 |---|---|
@@ -355,12 +382,12 @@ This is a smoke test with one call per cell. It shows the models can do the job,
 
 **Limits and their effect on the design**
 
-- Coarena's response headers report **10 requests per minute**, and a 429 confirmed **2 concurrent requests**. The provider's documentation says 30 per minute, so the limiter trusts the headers. A daily limit may also apply.
-- A question needs about 3 calls (plan, answer, support check), so the ceiling is roughly **3 uncached questions per minute** for each provider.
-- Four requests per minute are reserved for questions. That leaves 6 for ingestion, or about 6 difficult regions per minute. This is why parsing, OCR and embeddings run locally.
+- Coarena's response headers report **10 requests per minute**, and a 429 confirmed **2 concurrent requests**. The provider's documentation says 30 per minute, so the limiter trusts the headers. There is also a **daily limit** that resets at 00:00 UTC. Its size is not published. Near the limit, a small request still passes while a larger one is refused.
+- A question needs about 3 calls (plan, answer, support check). With no upload running, that allows about **3 uncached questions per minute** for each key.
+- Four requests per minute are reserved for questions, so while an upload uses the other 6, only about **1 question per minute** is guaranteed. The 6 are enough for about 6 unclear scans or charts per minute. This is why parsing, OCR and embeddings run locally.
 - An evaluation run of 19 questions needs about 50 calls, so it takes about 5 minutes without the cache.
 
-**Data handling: public documents only.** Google's pricing page says content on the free tier is used to improve its products, and content on the paid tier is not. Coarena's privacy page and terms say it records each request and response, and that these stay in its data and datasets. Data may be shared with partners for model training. Public 10-K filings are acceptable. Confidential documents are not, and need a provider with a no-retention agreement or a self-hosted model. The UI states this beside the upload control.
+**Data handling: use public documents with the free services.** Google's pricing page says content on the free tier is used to improve its products, and content on the paid tier is not. Coarena's privacy page and terms say it records each request and response, and that these stay in its data and datasets. Data may be shared with partners for model training. Public 10-K filings are acceptable. Confidential documents are not, and need a provider with a no-retention agreement or a self-hosted model. The README states this.
 
 ### 8.2 Local tooling
 
@@ -380,7 +407,7 @@ This is a smoke test with one call per cell. It shows the models can do the job,
 - HNSW search grows slowly with corpus size. A strict document filter can hurt its recall, so searches use pgvector's iterative scan, which continues until enough matching rows are found. PostgreSQL may also choose an exact scan for a small document.
 - Evidence size is fixed, so **LLM time does not grow with the corpus**.
 - Search runs once per selected document. Hundreds of selected documents would need a first step that chooses the likely ones.
-- With a paid LLM tier, the provider's limit stops being the bottleneck. Today it is: about 3 uncached questions per minute.
+- With a paid LLM tier, the provider's limit stops being the bottleneck. Today it is: about 3 uncached questions per minute, or 1 during a large upload.
 
 | Scale | Change |
 |---|---|
@@ -393,7 +420,7 @@ These boundaries are estimates. The trigger to move should be measured p95 laten
 
 ## 10. Evaluation
 
-`python eval/run.py` checks every question automatically and exits with an error if one fails. Expected answers were read from the PDFs by hand, never produced by the system under test. For number questions, the check also reads the original PDF text **inside the highlighted box** and requires the number to be printed there.
+`python Deliverables/evaluation/run.py` checks every question automatically and exits with an error if one fails. Expected answers were read from the PDFs by hand, never produced by the system under test. For number questions, the check also reads the original PDF text **inside the highlighted box** and requires the number to be printed there.
 
 **Corpus:** 6 PDFs, 466 pages. Five annual reports (Apple 2021 and 2022, AMD, Qualcomm and Amazon 2022) and 8 real scanned pages from DocVQA. The `sp500-edgar-10k` dataset holds filings as plain text without page layout, so filing PDFs were needed to test page citations.
 
@@ -431,7 +458,18 @@ Expected pages in the retrieved evidence: 15 of 15.
 
 These sets are small. They show that the design works on this corpus, not a general accuracy rate.
 
-**Fault tests** (130 automated tests in total, no AI service needed):
+**Later changes.** A run late on 30 December, with Coarena's daily limit used up, was answered by Gemini alone: 17 of 19 and 8 of 11, no wrong figures. These are the saved reports. Chart reading, token budgets and two chart questions were added after that run, so no score here covers them yet.
+
+**Complex tables.** `python Deliverables/evaluation/complex_tables.py` reads the 20 official PubTabNet examples: pictures of tables from medical papers, many with merged headings. This set was used while improving the table code, so it is not independent evidence.
+
+| Measure | Result |
+|---|---|
+| Cell texts saved, in a table or as plain text | 1,167 of 1,223 |
+| Numbers saved in a table cell | 430 of 702 |
+| Numbers also in the right row | 363 of 702 |
+| Incomplete tables | 12 of 20, 9 of them with a warning |
+
+**Automated tests** (271 in total, no AI service needed). The faults they cover:
 
 | Fault | Checked result |
 |---|---|
@@ -440,6 +478,7 @@ These sets are small. They show that the design works on this corpus, not a gene
 | Two workers on one document | Each page is processed once; no deadlock |
 | Rate limit | Waits as long as the provider asks; no attempt is used up |
 | Main provider limited | The second provider answers at once; each key goes only to its own provider |
+| Daily limit used up | The next service takes over; without one, pages finish with a warning |
 | Wrong number, year, company, direction, ID or quote | Claim is rejected |
 | Question asked while a page is being reprocessed | No crash and no citation to missing text |
 
@@ -451,17 +490,19 @@ These sets are small. They show that the design works on this corpus, not a gene
 | Embed one report | 13 to 182 s, slowest while other documents were processing |
 | Uncached question, when the AI limit is free | Usually 5 to 10 s |
 | Uncached question, when the limit is used up | Up to about 60 s, almost all of it waiting |
+
 ## 11. Known limitations
 
 | Limitation | Effect | Next step |
 |---|---|---|
 | Rewritten copies are not recognised as duplicates | A scan of a printed report is processed as a new document | Compare the extracted text, and ask the user before merging |
 | Few passages per document when many are selected | A detail in one table can be missed, which gives a refusal | Reranker, or a first step that picks likely documents |
-| Borderless and nested tables | Columns may shift | Table-structure model; more arithmetic checks |
+| Merged headings and nested tables | On 20 hard research tables (section 10), 61% of the numbers were saved in cells. The rest stay as text, and 9 of the 12 incomplete tables get a warning | Table-structure model, or a vision model for flagged tables |
 | Metric synonyms are curated | Unusual labels need fallback search | Suggest mappings for human review |
 | Different fiscal year ends | "2022" may not align across companies | Store period end dates and show them in comparisons |
 | Restated figures | Two filings give different values for one year | Prefer the latest, disclose both |
-| Chart values are not read | A number that is only in a chart cannot be found | Vision descriptions marked approximate, kept out of the facts |
+| Chart values are estimates | Good for trends and comparisons, not for exact figures. A chart inside a scanned page is only read as text | Find figures on scans; compare values with a table on the same page |
+| Organisation names are found by their legal ending | "Xilinx, Inc." is listed, a plain "Xilinx" is not | A name recognition model |
 | Document names come from 10-K cover pages | Other PDFs show their file name and have no company | Ask a model for the names, and let the user edit them |
 | Support check is imperfect | A subtle misreading may pass | Larger labelled set; stronger verifier |
 | No authentication or tenancy | Unsuitable for shared production use | Tenant ID with row-level security |

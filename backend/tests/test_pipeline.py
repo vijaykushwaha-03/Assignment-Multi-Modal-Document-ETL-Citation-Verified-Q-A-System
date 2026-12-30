@@ -25,12 +25,12 @@ def seen(monkeypatch):
     """Counts how often each page is extracted, and can make chosen pages fail."""
     calls, broken, real = Counter(), {}, worker_module.extract_page
 
-    def extract(page, correct):
+    def extract(page, *readers):
         n = page.number + 1
         calls[n] += 1
         if n in broken:
             raise broken[n]
-        return real(page, correct)
+        return real(page, *readers)
 
     monkeypatch.setattr(worker_module, "extract_page", extract)
     calls.broken = broken
@@ -239,3 +239,34 @@ def test_uncertain_join_is_flagged_and_not_guessed(upload, client, db, make_work
     drain(make_worker())
     assert db.execute("SELECT count(*) FROM facts WHERE metric_raw = 'Research and development'").fetchone()[0] == 0
     assert [(i["page"], i["type"]) for i in client.get(f"/api/documents/{doc}").json()["issues"]] == [(2, "uncertain_join")]
+
+def test_finished_document_can_be_read_again(upload, client, db, make_worker, seen):
+    doc = upload(make_pdf(3), "My Report.pdf").json()
+    other = upload(make_pdf(2, "Other"), "second.pdf").json()
+    assert queue.read_again(db, "report") == []  # still processing
+    w = make_worker()
+    drain(w)
+    before = sum(seen.values())
+    db.row_factory = database.dict_row
+    assert queue.read_again(db, "my report") == ["My Report.pdf"]
+    drain(w)
+    assert sum(seen.values()) == before + 3
+    assert {d["id"]: d["status"] for d in client.get("/api/documents").json()} == {doc["id"]: "ready", other["id"]: "ready"}
+
+@pytest.mark.parametrize("breaks", [False, True])
+def test_document_deleted_while_a_page_is_processed(upload, client, db, make_worker, monkeypatch, breaks):
+    doc, other = upload(make_pdf(2)).json()["id"], upload(make_pdf(1, "Other")).json()["id"]
+    db.execute("UPDATE page_tasks SET priority = 1 WHERE document_id = %s", (doc,))
+    real = worker_module.extract_page
+
+    def extract(page, *readers):
+        monkeypatch.setattr(worker_module, "extract_page", real)
+        assert client.delete(f"/api/documents/{doc}").status_code == 204
+        if breaks:
+            raise RuntimeError("the page failed as well")
+        return real(page, *readers)
+
+    monkeypatch.setattr(worker_module, "extract_page", extract)
+    drain(make_worker())
+    assert [(d["id"], d["status"]) for d in client.get("/api/documents").json()] == [(other, "ready")]
+    assert db.execute("SELECT count(*) FROM regions WHERE document_id = %s", (doc,)).fetchone()[0] == 0

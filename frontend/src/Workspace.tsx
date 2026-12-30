@@ -18,6 +18,12 @@ interface Turn {
 
 interface Props { api: Api; docs: Doc[]; target: Target; onTarget: (t: Target) => void }
 
+/** Makes web addresses clickable. The server has checked that each one is in the document. */
+function withLinks(text: string) {
+  return text.split(/(https?:\/\/[^\s<>"“”|]*[^\s<>"“”|.,;:!?)\]'’])/).map((part, i) =>
+    i % 2 ? <a key={i} href={part} target="_blank" rel="noopener noreferrer">{part}</a> : part);
+}
+
 export function Workspace({ api, docs, target, onTarget }: Props) {
   const usable = docs.filter((d) => docState(d) !== "processing");
   const [excluded, setExcluded] = useState<string[]>([]);
@@ -28,6 +34,15 @@ export function Workspace({ api, docs, target, onTarget }: Props) {
   const end = useRef<HTMLDivElement>(null);
   const viewer = useRef<HTMLDivElement>(null);
   const scope = usable.filter((d) => !excluded.includes(d.id)).map((d) => d.id);
+
+  const scopeKey = scope.join();
+  const [ideas, setIdeas] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    if (!scopeKey) { setIdeas([]); return; }
+    api.suggest(scopeKey.split(",")).then((q) => live && setIdeas(q), () => live && setIdeas([]));
+    return () => { live = false; };
+  }, [api, scopeKey]);
 
   useEffect(() => () => abort.current?.abort(), []);
   useEffect(() => { if (turns.length) end.current?.scrollIntoView({ block: "nearest" }); }, [turns]);
@@ -68,23 +83,38 @@ export function Workspace({ api, docs, target, onTarget }: Props) {
 
   const submit = (e: FormEvent) => { e.preventDefault(); ask(text); };
 
+  const open = ideas.filter((q) => !turns.some((t) => t.question === q)).slice(0, turns.length ? 3 : 4);
+  const suggestions = open.length > 0 && (
+    <div className="suggest" role="group" aria-label="Suggested questions">
+      {open.map((q) => <button key={q} disabled={busy} onClick={() => ask(q)}>{q}</button>)}
+    </div>
+  );
+
   return (
     <div className="workspace">
       <section className="chat" aria-label="Questions and answers">
         <fieldset className="scope">
           <legend>Search in</legend>
-          {docs.length === 0 && <span className="off">No documents yet. Upload one in the Library.</span>}
+          <div className="scope-head">
+            <span>{docs.length ? `${scope.length} of ${docs.length} selected` : "No documents yet. Upload one in the Library."}</span>
+            {docs.length > 1 && <>
+              <button type="button" disabled={scope.length === usable.length} onClick={() => setExcluded([])}>Select all</button>
+              <button type="button" disabled={!scope.length} onClick={() => setExcluded(docs.map((d) => d.id))}>Clear</button>
+            </>}
+          </div>
+          <div className="scope-list">
           {docs.map((d) => {
             const ready = usable.includes(d);
             const twice = docs.some((o) => o !== d && o.company === d.company);
             return (
-              <label key={d.id} className={ready ? "" : "off"} title={d.title}>
+              <label key={d.id} className={ready ? "" : "off"} title={`${d.company}, ${d.title}`}>
                 <input type="checkbox" disabled={!ready} checked={scope.includes(d.id)}
                   onChange={() => setExcluded((x) => (x.includes(d.id) ? x.filter((i) => i !== d.id) : [...x, d.id]))} />
-                {d.company}{twice && `, ${d.title}`}{!ready && " (processing)"}
+                <span>{d.company}{twice && `, ${d.title.replace("Form ", "")}`}{!ready && " (processing)"}</span>
               </label>
             );
           })}
+          </div>
         </fieldset>
 
         <div className="turns" aria-live="polite">
@@ -92,6 +122,7 @@ export function Workspace({ api, docs, target, onTarget }: Props) {
             <div className="empty">
               <h2>Ask about your documents</h2>
               <p>Every claim links to the page it came from. If the documents don't have the answer, you'll be told.</p>
+              {suggestions && <><h3>Try one of these</h3>{suggestions}</>}
             </div>
           )}
           {turns.map((t) => (
@@ -99,14 +130,17 @@ export function Workspace({ api, docs, target, onTarget }: Props) {
               <h3>{t.question}</h3>
               {t.claims.map((c, i) => (
                 <div key={i} className="claim">
-                  <p>{c.text}</p>
+                  <p className="claim-text">{withLinks(c.text)}</p>
                   <div className="cites">
-                    {c.citations.map((x, j) => (
-                      <button key={j} className={target.citation === x ? "cite on" : "cite"} aria-pressed={target.citation === x}
-                        title={docs.find((d) => d.id === x.docId)?.title} onClick={() => openCitation(x)}>
-                        {docs.find((d) => d.id === x.docId)?.company.split(/[\s,]/)[0]} p. {x.page}, {x.label}
-                      </button>
-                    ))}
+                    {c.citations.map((x, j) => {
+                      const doc = docs.find((d) => d.id === x.docId);
+                      return (
+                        <button key={j} className={target.citation === x ? "cite on" : "cite"} aria-pressed={target.citation === x}
+                          title={doc?.title} disabled={!doc} onClick={() => openCitation(x)}>
+                          {doc ? doc.company.split(/[\s,]/)[0] : "Deleted document,"} p. {x.page}, {x.label}
+                        </button>
+                      );
+                    })}
                   </div>
                   {c.warning && <p className="warn">{c.warning}</p>}
                 </div>
@@ -123,11 +157,7 @@ export function Workspace({ api, docs, target, onTarget }: Props) {
         </div>
 
         <div className="composer">
-          <div className="suggest">
-            {api.suggestions.filter((s) => !turns.some((t) => t.question === s)).map((s) => (
-              <button key={s} disabled={busy || !scope.length} onClick={() => ask(s)}>{s}</button>
-            ))}
-          </div>
+          {turns.length > 0 && suggestions}
           <form onSubmit={submit}>
             <input aria-label="Your question" value={text} onChange={(e) => setText(e.target.value)}
               placeholder={scope.length ? "Ask a question" : "Select at least one document"} disabled={!scope.length} />

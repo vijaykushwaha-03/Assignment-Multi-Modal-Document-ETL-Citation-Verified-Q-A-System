@@ -117,3 +117,14 @@
   question: How many kgs of acetate tow are shown for the current year in the CIGFIL schedule?
   values: ["661,328"]
   pages: [{file: docvqa-scans, page: 3}]
+- id: chart-qualcomm-lines
+  type: chart
+  question: Which indexes does Qualcomm compare itself with in its performance graph?
+  values: ["S&P 500", "NASDAQ-100"]
+  pages: [{file: qualcomm-10k-2022, page: 38}]
+
+- id: chart-amd-peak
+  type: chart
+  question: In AMD's five-year total return graph, in which year was AMD's line at its highest?
+  values: ["2021"]
+  pages: [{file: amd-annual-report-2022, page: 42}]

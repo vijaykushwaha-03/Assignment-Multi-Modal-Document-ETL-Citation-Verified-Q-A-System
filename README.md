@@ -2,9 +2,10 @@
 
 Upload financial reports and other PDFs, watch them being processed page by page, and ask questions across them. Every claim in an answer links to a highlighted place on a page. If the documents don't contain the answer, the system says so.
 
-- [ARCHITECTURE.md](ARCHITECTURE.md): design, trade-offs, scaling and measured results
+- [Deliverables](Deliverables/README.md): where to find each item the assignment asks for
+- [ARCHITECTURE.md](Deliverables/ARCHITECTURE.md): design, trade-offs, scaling and measured results
 - [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): the build in steps, with what is done
-- [eval/questions.yaml](eval/questions.yaml): evaluation questions with hand-checked answers
+- [Evaluation questions](Deliverables/evaluation/questions.yaml): with hand-checked answers
 
 ## Setup (Windows PowerShell, from the project folder)
 
@@ -28,10 +29,10 @@ cd frontend; npm ci; cd ..
 
 The Python environment is kept outside the project so that OneDrive does not sync it.
 
-The other commands on this page that start with `python` need this environment. Activate it once in each new terminal:
+The other commands on this page use this environment through `$py`. Set it once in each new terminal. Nothing needs to be activated, so it also works where Windows blocks scripts:
 
 ```powershell
-& "$env:LOCALAPPDATA\docetl\venv\Scripts\Activate.ps1"
+$py = "$env:LOCALAPPDATA\docetl\venv\Scripts\python.exe"
 ```
 
 **3. Settings**
@@ -40,9 +41,26 @@ The other commands on this page that start with `python` need this environment. 
 Copy-Item .env.example .env
 ```
 
-Fill in `LLM_API_KEY` (Coarena) and `LLM_FALLBACK_API_KEY` (Gemini, optional: remove the three fallback lines to do without it). The database password is read from `%APPDATA%\postgresql\pgpass.conf`; or put it in `DATABASE_URL`, as `postgresql://postgres:password@localhost:5432/docetl`. Any OpenAI-compatible service with JSON-schema output works.
+Add at least one AI key to `.env`. Each key you add is found at startup, and the next service takes over when one is limited or down:
 
-> **Use public documents only.** The configured AI service keeps requests and replies. See section 8.1 of the architecture.
+| Service | Line in `.env` | Optional |
+|---|---|---|
+| OpenAI | `OPENAI_API_KEY=...` | `OPENAI_MODEL` |
+| Claude | `ANTHROPIC_API_KEY=...` | `ANTHROPIC_MODEL` |
+| Gemini | `GEMINI_API_KEY=...` | `GEMINI_MODEL` |
+| Any OpenAI-compatible service, such as Coarena | `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` | The same three with `LLM_FALLBACK_` for a second one |
+
+They are tried in this order: the `LLM_` service, its fallback, OpenAI, Claude, Gemini. To change it, add for example `LLM_ORDER=claude,openai`. The default OpenAI and Claude models are paid; a cheaper model can be set in the optional line.
+
+After changing a key, check it, then restart the backend and the workers:
+
+```powershell
+cd backend; & $py -m app.llm.check
+```
+
+The database password is read from `%APPDATA%\postgresql\pgpass.conf`; or put it in `DATABASE_URL`, as `postgresql://postgres:password@localhost:5432/docetl`.
+
+> **Use public documents with the free services.** They may keep requests and replies. See section 8.1 of the architecture.
 
 ## Run
 
@@ -55,8 +73,8 @@ This starts the API, two workers and the interface, then prints the address: htt
 To start the parts yourself, use one terminal for each:
 
 ```powershell
-cd backend;  python -m uvicorn app.main:create_app --factory --port 8000
-cd backend;  python -m app.ingest.worker      # start as many as you like
+cd backend;  & $py -m uvicorn app.main:create_app --factory --port 8000 --timeout-graceful-shutdown 2
+cd backend;  & $py -m app.ingest.worker      # start as many as you like
 cd frontend; npm run dev
 ```
 
@@ -65,21 +83,27 @@ Add `?demo` to the address to see the interface with sample data and no backend.
 ## Sample documents
 
 ```powershell
-python scripts\fetch_corpus.py
+& $py scripts\fetch_corpus.py
 ```
 
 This downloads the reports used by the evaluation into `data\corpus`. Upload them in the Library. You can select several at once. A PDF that is already there, even a re-saved copy, is recognised and not processed again. An 80 to 120 page report takes about 1 to 3 minutes on a 4-core laptop, most of it for the local embedding model.
 
+**Delete** in the Library removes a document, its files, and the saved questions, answers and AI replies that included it. The Ask page suggests questions based on the selected documents.
+
+**Extracted data** in the Library lists the tables, charts, metrics and organisations found in a document. Charts are read by the AI service, so their values are marked approximate.
+
+Web links behind clickable text, such as "Portfolio" in a resume, are saved and can be asked for. Documents uploaded before chart reading was added need to be read once more. Do that, or repeat it after changing the extraction code, with `& $py -m app.ingest.worker --read-again NAME --until-idle` (in `backend`; NAME is part of the file name).
+
 ## Test and evaluate
 
 ```powershell
-cd backend; python -m pytest     # uses a separate database, docetl_test, rebuilt on each run
-cd ..;      python eval\run.py   # needs the sample documents, exits with an error if a question fails
+cd backend; & $py -m pytest     # uses a separate database, docetl_test, rebuilt on each run
+cd ..;      & $py Deliverables\evaluation\run.py   # needs the sample documents, exits with an error if a question fails
 ```
 
 The tests cover failure and recovery: a page that fails, a crashed worker, two workers on one document, rate limits, and claims that must be rejected. They need no network or API key use.
 
-A first evaluation run takes about 5 to 7 minutes, because the app keeps to 10 AI calls a minute for each provider. Later runs use cached replies; add `--fresh` to ignore them, or `--holdout` for the questions never used for tuning. The last results are in `eval\report.json` and `eval\holdout-report.json`.
+A first evaluation run takes about 5 to 7 minutes, because the app keeps to 10 AI calls a minute for each provider. Later runs use cached replies; add `--fresh` to ignore them, or `--holdout` for the questions never used for tuning. The last results are in `Deliverables\evaluation`.
 
 ## Demo in five minutes
 
@@ -87,7 +111,7 @@ A first evaluation run takes about 5 to 7 minutes, because the app keeps to 10 A
 2. Ask "Compare R&D spending in 2021 and 2022 for these companies" and click a citation.
 3. Ask "What was Apple's revenue in 2030?" to see a refusal.
 4. Stop a worker during an upload and start it again. Finished pages are not repeated.
-5. Run `python eval\run.py`.
+5. Run `& $py Deliverables\evaluation\run.py`.
 
 ## Project layout
 
@@ -98,6 +122,6 @@ A first evaluation run takes about 5 to 7 minutes, because the app keeps to 10 A
 | `backend/app/llm` | The only code that calls the AI service, and the shared rate limiter |
 | `backend/migrations` | Database schema. Applied at startup |
 | `frontend/src` | React interface. `httpApi.ts` talks to the backend |
-| `eval` | Questions, runner and the last report |
+| `Deliverables` | Architecture document, and the evaluation questions, runner and last results |
 
-Known limitations are listed in [ARCHITECTURE.md, section 11](ARCHITECTURE.md#11-known-limitations).
+Known limitations are listed in [ARCHITECTURE.md, section 11](Deliverables/ARCHITECTURE.md#11-known-limitations).

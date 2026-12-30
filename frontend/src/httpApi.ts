@@ -12,6 +12,8 @@ interface ServerDoc {
   facts: number;
   tokens: number;
   seconds: number;
+  ai_calls?: number;
+  ai_errors?: number;
   issues: Issue[];
   similar_to: string | null;
   similar_pages: number | null;
@@ -21,6 +23,7 @@ interface ServerDoc {
 const toDoc = (d: ServerDoc): Doc => ({
   ...d, company: d.company ?? d.filename.replace(/\.pdf$/i, ""), title: d.title ?? d.filename, state: d.status,
   similarTo: d.similar_to ?? undefined, similarPages: d.similar_pages ?? undefined,
+  aiCalls: d.ai_calls, aiErrors: d.ai_errors,
 });
 
 async function check(response: Response): Promise<Response> {
@@ -55,12 +58,9 @@ async function* events(response: Response): AsyncIterable<AskEvent> {
 
 export const httpApi: Api = {
   demo: false,
-  suggestions: [
-    "Compare R&D spending in 2021 and 2022 for these companies",
-    "What supply chain risks were disclosed?",
-    "Which company had the highest revenue in 2022?",
-    "What was Apple's revenue in 2030?",
-  ],
+  async suggest(docIds) {
+    return (await request(`/suggestions?${docIds.map((id) => `doc=${id}`).join("&")}`)).json();
+  },
   subscribeDocs(listener, onConnection) {
     const source = new EventSource("/api/events"); // reconnects by itself
     source.onmessage = (e) => { onConnection(true); listener((JSON.parse(e.data) as ServerDoc[]).map(toDoc)); };
@@ -69,6 +69,9 @@ export const httpApi: Api = {
   },
   async retry(docId, page) {
     await request(`/documents/${docId}/retry${page ? `?page=${page}` : ""}`, { method: "POST" });
+  },
+  async remove(docId) {
+    await request(`/documents/${docId}`, { method: "DELETE" });
   },
   async upload(file) {
     const form = new FormData();
@@ -80,6 +83,13 @@ export const httpApi: Api = {
     return doc.duplicate === "file"
       ? `This file was already uploaded as ${name}. Nothing was added.`
       : `Every page matches ${name}, which is already here. Nothing was added.`;
+  },
+  async entities(docId) {
+    const response = await request(`/documents/${docId}/entities`).catch((e: Error) => {
+      // An older backend answers with the framework's own "Not Found".
+      throw e.message === "Not Found" ? new Error("The running backend is an older version. Restart it to see the extracted data.") : e;
+    });
+    return response.json();
   },
   async getPage(docId, page) {
     return { imageUrl: `/api/documents/${docId}/pages/${page}/image`, regions: [] };

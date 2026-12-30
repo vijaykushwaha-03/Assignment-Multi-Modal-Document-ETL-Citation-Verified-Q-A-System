@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { Doc } from "./api";
+import type { Citation, Doc } from "./api";
 import { demoApi } from "./demoApi";
 import { httpApi } from "./httpApi";
 import { Library } from "./Library";
@@ -25,8 +25,12 @@ function App() {
     return () => removeEventListener("hashchange", onHash);
   }, []);
 
-  const openPage = (docId: string, page: number) => {
-    setTarget({ docId, page });
+  // A deleted document must not leave its page number or highlight on another one.
+  const shown = docs?.some((d) => d.id === target.docId) ? target : { docId: "", page: 1 };
+
+  const openPage = (docId: string, page: number, citation?: Citation) => {
+    setTarget({ docId, page, citation });
+    setView("ask"); // at once, because the viewer can only scroll to the highlight while it is visible
     location.hash = "ask";
   };
 
@@ -45,7 +49,7 @@ function App() {
       {docs && (
         <>
           <main hidden={view !== "library"}><Library api={api} docs={docs} onOpen={openPage} /></main>
-          <main hidden={view !== "ask"} className="ask-main"><Workspace api={api} docs={docs} target={target} onTarget={setTarget} /></main>
+          <main hidden={view !== "ask"} className="ask-main"><Workspace api={api} docs={docs} target={shown} onTarget={setTarget} /></main>
         </>
       )}
     </div>

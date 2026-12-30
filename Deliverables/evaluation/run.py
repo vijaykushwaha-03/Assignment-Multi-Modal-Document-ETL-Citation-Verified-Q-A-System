@@ -1,9 +1,9 @@
 """Automated evaluation. Exits with an error code if any question fails.
 
-    python eval/run.py                 all questions
-    python eval/run.py trap scan       only ids that contain one of these words
-    python eval/run.py --fresh         ignore cached AI replies
-    python eval/run.py --holdout       questions that were never used for tuning
+    python Deliverables/evaluation/run.py                 all questions
+    python Deliverables/evaluation/run.py trap scan       only ids that contain one of these words
+    python Deliverables/evaluation/run.py --fresh         ignore cached AI replies
+    python Deliverables/evaluation/run.py --holdout       questions that were never used for tuning
 
 Answers and retrieval are scored separately, so a failure can be traced to the right part.
 With an empty cache, the free limit of 10 AI calls a minute makes a full run take about 5 minutes.
@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
 import app  # noqa: E402,F401  (sets the DLL path before pymupdf loads)
@@ -109,7 +109,7 @@ def main() -> int:
     logging.basicConfig(level=logging.ERROR)
     words = [a for a in sys.argv[1:] if not a.startswith("--")]
     holdout = "--holdout" in sys.argv
-    questions = yaml.safe_load((ROOT / "eval" / ("holdout.yaml" if holdout else "questions.yaml")).read_text(encoding="utf-8"))
+    questions = yaml.safe_load((Path(__file__).parent / ("holdout.yaml" if holdout else "questions.yaml")).read_text(encoding="utf-8"))
     questions = [q for q in questions if not words or any(w in q["id"] for w in words)]
     settings = get_settings()
     storage = Storage(settings.storage_dir)
@@ -128,6 +128,7 @@ def main() -> int:
         if busy:
             print(f"Documents are still being processed ({busy} steps left). Run this again when they are ready.")
             return 2
+            begin = conn.execute("SELECT clock_timestamp() AS t").fetchone()["t"]
         ids = [r["id"] for r in rows]
         llm = LLM(settings, pool)
 
@@ -141,6 +142,10 @@ def main() -> int:
 
         with ThreadPoolExecutor(2) as threads:  # the provider allows two calls at once
             results = list(threads.map(one, questions))
+        with pool.connection() as conn:  # which model really answered: a limited one is replaced by the next
+            calls = {r["model"]: r["n"] for r in conn.execute(
+                "SELECT model, count(*) AS n FROM usage_events WHERE created_at >= %s AND query_id IS NOT NULL AND outcome IN ('ok', 'cached')"
+                " GROUP BY model ORDER BY n DESC", (begin,))}
 
     failed = found = expected = 0
     report = []
@@ -157,9 +162,10 @@ def main() -> int:
                            retrieval=[hit, total], seconds=round(seconds, 1)))
     print(f"\nAnswers:   {len(results) - failed} of {len(results)} passed")
     print(f"Retrieval: {found} of {expected} expected pages were in the evidence")
+    print("AI replies: " + ", ".join(f"{n} from {model}" for model, n in calls.items()))
     if not words:
-        out = ROOT / "eval" / ("holdout-report.json" if holdout else "report.json")
-        out.write_text(json.dumps(dict(run_at=datetime.now().isoformat(timespec="seconds"), model=settings.llm_model, passed=len(results) - failed,
+        out = Path(__file__).parent / ("holdout-report.json" if holdout else "report.json")
+        out.write_text(json.dumps(dict(run_at=datetime.now().isoformat(timespec="seconds"), ai_replies=calls, passed=len(results) - failed,
                                        total=len(results), retrieval=[found, expected], results=report), indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"Saved {out.relative_to(ROOT)}")
     return 1 if failed else 0

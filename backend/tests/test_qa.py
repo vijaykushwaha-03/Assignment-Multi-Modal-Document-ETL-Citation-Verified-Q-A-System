@@ -1,6 +1,7 @@
 """The verifier, the calculations and the full question flow with a scripted model."""
 
 import json
+import re
 from decimal import Decimal
 from uuid import uuid4
 
@@ -68,6 +69,31 @@ def test_quote_decides_which_passage_is_cited():
 
 def test_number_from_a_table_cites_its_cell():
     assert check("Mathur attended 1 meeting.", ["T1"]).sources[0].label == "Mathur"
+
+
+def test_quote_may_start_with_the_heading_above_the_passage():
+    text = "Python, Django, XGBoost • Built three classifiers."
+    pack = {"P1": Evidence("P1", "passage", "cv.pdf", f"Page 2 of the file | Asha > LedgerCast - Risk Forecasting\n{text}", APPLE, regions=[(text, source(region=3))], sources=[source(region=3)])}
+    claim = lambda quote: verify("LedgerCast was built with Django.", ["P1"], quote, pack, COMPANIES, {APPLE})
+    assert claim("LedgerCast - Risk Forecasting Python, Django, XGBoost").sources[0].region_id == 3
+    for wrong in ("LedgerCast - Risk Forecasting", "LedgerCast - Risk Forecasting Java, Spring", "Page 2 of the file Asha"):
+        with pytest.raises(Rejected, match="quotes text"):
+            claim(wrong)
+
+
+LINKS = "Link: Portfolio: https://example.com/me-1/"
+LINK_PACK = {"P1": Evidence("P1", "passage", "Apple Inc.", LINKS, APPLE, regions=[("Contact: Portfolio", source(region=1)), (LINKS, source(region=2))], sources=[source(region=1)])}
+
+
+def test_web_address_is_cited_at_its_own_link():
+    v = verify("The portfolio is at https://example.com/me-1/.", ["P1"], LINKS, LINK_PACK, COMPANIES, {APPLE})
+    assert v.sources[0].region_id == 2 and "https://example.com/me-1/" in v.text
+
+
+@pytest.mark.parametrize("url", ["https://example.com/me-2/", "https://example.org/me-1/", "https://example.com/me-1/x"])
+def test_changed_web_address_is_rejected(url):
+    with pytest.raises(Rejected, match="web address"):
+        verify(f"The portfolio is at {url}.", ["P1"], LINKS, LINK_PACK, COMPANIES, {APPLE})
 
 
 @pytest.mark.parametrize("value, unit, shown", [
@@ -189,3 +215,48 @@ def test_claim_without_a_verdict_is_not_shown(client, report):
 def test_question_limits(client, report):
     assert client.post("/api/ask", json={"question": "x" * 1001, "document_ids": [report]}).status_code == 422
     assert client.post("/api/ask", json={"question": "What is this?", "document_ids": []}).status_code == 422
+
+
+def test_passages_are_never_dropped_for_low_similarity(client, report, monkeypatch):
+    """"Work experience" scores low against "Professional experience", but the passage has the answer."""
+    monkeypatch.setattr(embed, "embed_query", lambda _: "[" + ",".join(["-0.1"] * 384) + "]")  # the opposite direction
+    events, llm = run(client, report, {
+        "plan": [plan(intent="narrative", metrics=[], years=[], calculation="none", search_text="zebra")], "support": [dict(results=[dict(claim=1, supported=True)])],
+        "answer": [draft(("Apple gives this reason.", ["P1"], PASSAGE[:80]))]})
+    assert [e["claim"]["text"] for e in events if e["type"] == "claim"] == ["Apple gives this reason."]
+
+
+def test_short_document_is_read_whole_and_in_order(client, db, report):
+    from app.qa.planner import Plan, scope
+    from app.qa.retrieve import SHORT_DOCUMENT, collect
+
+    def add(first, last, text):
+        for seq in range(first, last):
+            chunk = db.execute("INSERT INTO chunks (document_id, seq, kind, text) VALUES (%s, %s, 'prose', %s) RETURNING id", (report, seq, f"part {seq} {text}")).fetchone()[0]
+            db.execute("INSERT INTO chunk_regions SELECT %s, id FROM regions WHERE type = 'text' LIMIT 1", (chunk,))
+
+    def parts():
+        with client.app.state.pool.connection() as conn:
+            pack = collect(conn, Plan(**plan(intent="narrative", metrics=[], years=[], search_text="part")), scope(conn, [report]))
+        return [int(m[1]) for e in pack.items if (m := re.search(r"part (\d+)", e.text))]
+
+    add(2, 16, "x")
+    assert parts() == list(range(2, 16))
+    add(16, 17, "y" * SHORT_DOCUMENT)
+    assert len(parts()) <= 8  # a long document is searched
+
+
+@pytest.mark.parametrize("text, warned", [("Chart: Net sales (line chart, values are estimated from the axis)\nSales: 2021: 410", True), ("Diagram: Supply chain\nParts go to the factory first.", False)])
+def test_only_claims_from_a_chart_say_that_values_are_approximate(client, db, report, text, warned):
+    db.execute("DELETE FROM chunks")
+    for seq, (kind, region, body) in enumerate([("prose", "text", PASSAGE), ("chart", "figure", text)], 5):
+        r = db.execute("INSERT INTO regions (document_id, page_no, type, seq, bbox, text, method) VALUES (%s, 2, %s, %s, '{0.1,0.1,0.5,0.1}', %s, 'vision') RETURNING id", (report, region, seq, body)).fetchone()[0]
+        c = db.execute("INSERT INTO chunks (document_id, seq, kind, text) VALUES (%s, %s, %s, %s) RETURNING id", (report, seq, kind, body)).fetchone()[0]
+        db.execute("INSERT INTO chunk_regions VALUES (%s, %s)", (c, r))
+    for issue in ("chart_read", "chart_unread"):
+        db.execute("INSERT INTO extraction_issues (document_id, page_no, severity, type, title, detail, retryable) VALUES (%s, 2, 'warning', %s, 'x', '', false)", (report, issue))
+    events, _ = run(client, report, {
+        "plan": [plan(intent="narrative", metrics=[], years=[], calculation="none")], "support": [dict(results=[dict(claim=1, supported=True), dict(claim=2, supported=True)])],
+        "answer": [draft(("Apple gives this reason.", ["P1"], PASSAGE[:80]), ("Apple shows this in a picture.", ["P2"], text.split("\n")[1]))]})
+    prose, picture = [e["claim"].get("warning", "") for e in events if e["type"] == "claim"]
+    assert prose == "" and ("approximate" in picture) is warned

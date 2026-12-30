@@ -12,8 +12,8 @@ from ..ingest.metrics import METRICS
 from .evidence import Evidence, Source, round_to, show_value
 from .planner import DocInfo, Plan
 
-MIN_SIMILARITY = 0.55  # below this, the best passage is unrelated to the question
 RRF_K = 60
+SHORT_DOCUMENT = 6000  # characters. A resume or letter is read whole, because a search could miss a part
 
 
 @dataclass
@@ -181,32 +181,37 @@ def _metric_index(plan: Plan, e: Evidence) -> int:
 # ---------------------------------------------------------------- text and tables
 
 def _passages(conn, plan: Plan, docs: list[DocInfo], pack: Pack) -> None:
-    """Search each document separately, so one long report cannot take every place."""
+    """Search each document separately, so one long report cannot take every place.
+
+    There is no minimum similarity. Measured scores do not separate questions a document answers
+    from ones it does not, so the model decides, and its claims are checked.
+    """
     vector = embed.embed_query(plan.search_text)
     per_doc = max(2, min(8, 14 // len(docs)))
     if pack.unresolved and plan.intent == "quantitative":
         per_doc = max(2, min(4, 10 // len(docs)))
     conn.execute("SET LOCAL hnsw.iterative_scan = strict_order")
-    best = 0.0
     found = []
     for d in docs:
+        if len(docs) <= 3:
+            whole = conn.execute("SELECT id, kind, section_path, text, sum(length(text)) OVER () AS size FROM chunks WHERE document_id = %s ORDER BY seq", (d.id,)).fetchall()
+            if whole and whole[0]["size"] <= SHORT_DOCUMENT:
+                found += [(d, r) for r in whole]
+                continue
         rows = conn.execute(
             """
             WITH q AS (SELECT %(v)s::vector AS v, replace(plainto_tsquery('english', %(text)s)::text, '&', '|')::tsquery AS t),
-            near AS (SELECT id, 1 - distance AS similarity, row_number() OVER (ORDER BY distance) AS r FROM (
+            near AS (SELECT id, row_number() OVER (ORDER BY distance) AS r FROM (
                          SELECT id, embedding <=> %(v)s::vector AS distance FROM chunks
                          WHERE document_id = %(doc)s AND embedding IS NOT NULL ORDER BY embedding <=> %(v)s::vector LIMIT 24) x),
             words AS (SELECT id, row_number() OVER (ORDER BY rank DESC, id) AS r FROM (
                          SELECT c.id, ts_rank_cd(c.search, q.t, 1) AS rank FROM chunks c, q
                          WHERE c.document_id = %(doc)s AND c.search @@ q.t ORDER BY rank DESC, c.id LIMIT 24) x)
-            SELECT c.id, c.kind, c.section_path, c.text, near.similarity,
+            SELECT c.id, c.kind, c.section_path, c.text,
                    COALESCE(1.0 / (%(k)s + near.r), 0) + COALESCE(1.0 / (%(k)s + words.r), 0) AS score
             FROM near FULL JOIN words USING (id) JOIN chunks c USING (id) ORDER BY score DESC, c.id LIMIT %(n)s
             """, dict(v=vector, text=plan.search_text, doc=d.id, k=RRF_K, n=per_doc)).fetchall()
-        best = max([best, *(r["similarity"] or 0 for r in rows)])
         found += [(d, r) for r in rows]
-    if best < MIN_SIMILARITY:
-        return
     for d, r in found:
         regions = conn.execute(
             "SELECT g.id, g.page_no, g.bbox, g.text, g.type FROM chunk_regions cr JOIN regions g ON g.id = cr.region_id WHERE cr.chunk_id = %s ORDER BY g.page_no, g.seq",

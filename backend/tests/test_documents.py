@@ -85,6 +85,18 @@ def test_pages_with_equal_text_but_another_picture_differ(upload):
     assert [upload(chart(100)).status_code, upload(chart(99)).status_code] == [201, 201]
 
 
+def test_same_page_with_another_link_is_a_new_document(upload):
+    def page(uri):
+        with pymupdf.open() as pdf:
+            p = pdf.new_page()
+            p.insert_text((72, 72), "Portfolio")
+            p.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(70, 60, 120, 75), "uri": uri})
+            return pdf.tobytes()
+
+    first, copy, other = page("https://example.com/a"), resaved(page("https://example.com/a")), page("https://example.com/b")
+    assert [upload(x).status_code for x in (first, copy, other)] == [201, 200, 201]
+
+
 def test_older_documents_get_a_fingerprint(upload, db, client):
     from app import documents
 
@@ -174,3 +186,66 @@ def test_database_rejects_invalid_boxes(upload, db, box):
     db.execute(sql, (doc, [0.1, 0.1, 0.8, 0.9]))
     with pytest.raises(psycopg.errors.CheckViolation):
         db.execute(sql.replace("1, %s", "2, %s"), (doc, [None if v is None else float(v) for v in box]))
+
+
+def test_delete_removes_the_document_its_files_and_its_answers(upload, client, db):
+    doc, other = upload(make_pdf(2)).json(), upload(make_pdf(2, "Other")).json()
+    storage = client.app.state.storage
+    sha, kept = (db.execute("SELECT sha256 FROM documents WHERE id = %s", (d["id"],)).fetchone()[0] for d in (doc, other))
+    for d in (doc, other):
+        assert client.get(f"/api/documents/{d['id']}/pages/1/image").status_code == 200
+    both = db.execute("INSERT INTO queries (question, document_ids) VALUES ('q', %s::uuid[]) RETURNING id", ([doc["id"], other["id"]],)).fetchone()[0]
+    db.execute("INSERT INTO claims (query_id, seq, text, accepted) VALUES (%s, 0, 'secret', true)", (both,))
+    db.execute("INSERT INTO queries (question, document_ids) VALUES ('keep', %s::uuid[])", ([other["id"]],))
+    db.execute("INSERT INTO llm_cache (key, response, document_ids) VALUES ('mine', '{}', %s::uuid[]), ('keep', '{}', %s::uuid[]), ('old', '{}', NULL)",
+               ([doc["id"], other["id"]], [other["id"]]))
+
+    assert client.delete(f"/api/documents/{doc['id']}").status_code == 204
+    assert [d["id"] for d in client.get("/api/documents").json()] == [other["id"]]
+    for table in ("pages", "page_tasks"):
+        assert db.execute(f"SELECT DISTINCT document_id::text FROM {table}").fetchall() == [(other["id"],)]
+    assert count(db, "claims") == 0
+    assert db.execute("SELECT question FROM queries").fetchall() == [("keep",)]
+    assert db.execute("SELECT key FROM llm_cache").fetchall() == [("keep",)]
+    assert not storage.pdf_path(sha).exists() and not (storage.root / "pages" / sha).exists()
+    assert storage.pdf_path(kept).exists() and (storage.root / "pages" / kept).exists()
+    assert client.get(f"/api/documents/{doc['id']}/pages/1/image").status_code == 404
+    assert client.delete(f"/api/documents/{doc['id']}").status_code == 404
+    assert upload(make_pdf(2)).status_code == 201  # it can be added again
+
+
+def test_deleting_an_unknown_document(client):
+    assert client.delete(f"/api/documents/{uuid4()}").status_code == 404
+
+def test_delete_works_on_read_only_files_and_folders(upload, client, db):
+    """OneDrive marks synced folders read-only."""
+    doc = upload(make_pdf(1)).json()["id"]
+    client.get(f"/api/documents/{doc}/pages/1/image")
+    storage = client.app.state.storage
+    sha = db.execute("SELECT sha256 FROM documents").fetchone()[0]
+    folder = storage.root / "pages" / sha
+    for path in (*folder.iterdir(), storage.pdf_path(sha), folder):
+        path.chmod(0o500)
+    assert client.delete(f"/api/documents/{doc}").status_code == 204
+    assert not folder.exists() and not storage.pdf_path(sha).exists()
+
+
+def test_folder_that_stays_does_not_fail_the_delete(upload, client, monkeypatch):
+    doc = upload(make_pdf(1)).json()["id"]
+    client.get(f"/api/documents/{doc}/pages/1/image")
+    monkeypatch.setattr("app.storage.time.sleep", lambda _: None)
+
+    def refuse(self):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr("pathlib.Path.rmdir", refuse)
+    assert client.delete(f"/api/documents/{doc}").status_code == 204
+
+
+def test_delete_removes_the_embeddings(upload, client, db):
+    doc, other = upload(make_pdf(1)).json()["id"], upload(make_pdf(1, "Other")).json()["id"]
+    vector = "[" + ",".join(["0.1"] * 384) + "]"
+    for d in (doc, other):
+        db.execute("INSERT INTO chunks (document_id, seq, kind, section_path, text, embedding) VALUES (%s, 0, 'prose', '{}', 'words', %s::vector)", (d, vector))
+    assert client.delete(f"/api/documents/{doc}").status_code == 204
+    assert db.execute("SELECT document_id::text FROM chunks").fetchall() == [(other,)]
