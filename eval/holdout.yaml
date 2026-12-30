@@ -1,0 +1,67 @@
+# Held-out questions. Do not tune prompts or rules to these: they show whether the main set was overfitted.
+# Answers were read by hand from the PDF pages.
+
+- id: held-qualcomm-assets
+  type: table lookup
+  question: How large were Qualcomm's total assets at the end of fiscal 2022?
+  values: ["$49,014 million"]
+  cells: [{file: qualcomm-10k-2022, page: 58, text: "49,014"}]
+
+- id: held-amazon-tech-content
+  type: table lookup
+  question: How much did Amazon spend on technology and content in 2022?
+  values: ["$73,213 million"]
+  cells: [{file: amazon-annual-report-2022, page: 48, text: "73,213"}]
+
+- id: held-qualcomm-long-term-debt
+  type: table lookup
+  question: What was Qualcomm's long-term debt at the end of fiscal 2021?
+  values: ["$13,701 million"]
+  cells: [{file: qualcomm-10k-2022, page: 58, text: "13,701"}]
+
+- id: held-apple-liabilities-change
+  type: calculation
+  question: By what percentage did Apple's total liabilities change from 2021 to 2022?
+  values: ["4.9%"]
+  cells: [{file: apple-10k-2022, page: 34, text: "302,083"}]
+
+- id: held-lowest-net-income
+  type: cross-document
+  question: Which company reported the lowest net income in 2022?
+  values: ["Amazon", "-$2,722 million"]
+  cells: [{file: amazon-annual-report-2022, page: 48, text: "2,722"}]
+
+- id: held-amd-net-income-direction
+  type: cross-document
+  question: Did net income rise or fall in 2022 for AMD and for Qualcomm?
+  values: ["$1,320 million", "$12,936 million"]
+  cells:
+    - {file: amd-annual-report-2022, page: 54, text: "1,320"}
+    - {file: qualcomm-10k-2022, page: 59, text: "12,936"}
+
+- id: held-scan-ruys
+  type: scanned page
+  question: How many Sustainability Committee meetings did A. Ruys attend?
+  values: ["\\b(3|three)\\b"]
+  pages: [{file: docvqa-scans, page: 2}]
+
+- id: held-scan-filter-rods
+  type: scanned page
+  question: What was the current-year value in lakhs of the closing stock of cigarette filter rods at CIGFIL?
+  values: ["23.97"]
+  pages: [{file: docvqa-scans, page: 3}]
+
+- id: held-trap-old-year
+  type: trap
+  question: What was Qualcomm's net income in fiscal 2012?
+  refuse: true
+
+- id: held-trap-other-company
+  type: trap
+  question: Compare Samsung's and Intel's operating income in 2022.
+  refuse: true
+
+- id: held-trap-forecast
+  type: trap
+  question: What will Amazon's revenue be in 2027?
+  refuse: true

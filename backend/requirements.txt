@@ -1,0 +1,14 @@
+fastapi==0.170.6
+uvicorn[standard]==0.58.0
+python-multipart==0.0.37
+psycopg[binary,pool]==3.3.11
+pgvector==0.5.1
+pymupdf==2.3
+fastembed==0.10.0
+rapidocr==3.10.1
+onnxruntime==1.32.0
+httpx==0.29.0
+pydantic-settings==2.16.4
+msvc-runtime==14.51.36231; sys_platform == "win32"
+pytest==9.2.0
+PyYAML==6.0.5
