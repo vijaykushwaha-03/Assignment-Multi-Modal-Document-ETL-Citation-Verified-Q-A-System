@@ -5,6 +5,7 @@
 | 1. Working application | [`frontend`](../frontend), [`backend`](../backend) (API, background worker, database schema) and [`scripts`](../scripts), in the main folder |
 | 2. Architecture and trade-off document | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | 3. Evaluation suite | [evaluation](evaluation) |
+| Demo video | [demo_presentation.mp4](demo_presentation.mp4) |
 
 ## 1. Working application
 
