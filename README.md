@@ -4,7 +4,6 @@ Upload financial reports and other PDFs, watch them being processed page by page
 
 - [Deliverables](Deliverables/README.md): where to find each item the assignment asks for
 - [ARCHITECTURE.md](Deliverables/ARCHITECTURE.md): design, trade-offs, scaling and measured results
-- [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): the build in steps, with what is done
 - [Evaluation questions](Deliverables/evaluation/questions.yaml): with hand-checked answers
 
 ## Setup (Windows PowerShell, from the project folder)
