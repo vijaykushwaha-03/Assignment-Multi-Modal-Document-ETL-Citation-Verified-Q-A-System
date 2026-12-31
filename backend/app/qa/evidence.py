@@ -29,6 +29,7 @@ class Evidence:
     regions: list[tuple[str, Source]] = field(default_factory=list)  # passage: (region text, source)
     cells: list[tuple[str, str, Source]] = field(default_factory=list)  # table: (raw text, row label, source)
     parents: tuple[str, ...] = ()
+    metric_key: str | None = None
 
 
 def round_to(value: Decimal, places: int) -> Decimal:

@@ -27,7 +27,7 @@ python -m venv "$env:LOCALAPPDATA\docetl\venv"
 cd frontend; npm ci; cd ..
 ```
 
-The Python environment is kept outside the project so that OneDrive does not sync it.
+The Python environment is kept outside the project so that OneDrive does not sync it. On PowerShell setups where scripts are blocked, use `npm.cmd` instead of `npm`.
 
 The other commands on this page use this environment through `$py`. Set it once in each new terminal. Nothing needs to be activated, so it also works where Windows blocks scripts:
 

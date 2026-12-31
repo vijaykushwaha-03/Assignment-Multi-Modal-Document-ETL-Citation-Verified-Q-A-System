@@ -36,6 +36,9 @@ def test_every_key_adds_a_service_and_the_order_can_be_set():
     every = OPENAI | CLAUDE | GEMINI | SECOND
     assert names(**every) == ["main", "fallback", "openai", "claude", "gemini"]
     assert names(**every, llm_order="Claude, openai") == ["claude", "openai", "main", "fallback", "gemini"]
+    assert names(**every, llm_order="anthropic")[0] == "claude"
+    with pytest.raises(ValueError, match="unknown name: cluade"):
+        names(**every, llm_order="cluade")
     assert names(**NO_KEYS | GEMINI) == ["gemini"]
 
 

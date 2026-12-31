@@ -1,6 +1,6 @@
 """How well are complex tables read? Measured on the 20 official PubTabNet examples.
 
-    python Deliverables/evaluation/complex_tables.py
+    python scripts/complex_tables.py
 
 These are pictures of tables from medical papers, with merged headings, "1.2 ± 0.3" and "12 (34%)".
 The pictures are downloaded once into data/pubtabnet. No AI service is used. Takes 1 to 2 minutes.
@@ -14,7 +14,7 @@ import urllib.request
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 import app  # noqa: E402,F401

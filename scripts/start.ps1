@@ -11,8 +11,17 @@ $logs = Join-Path $root "data\logs"
 New-Item -ItemType Directory -Force $logs | Out-Null
 
 function Test-Port([int]$Port) {
-    $tcp = New-Object Net.Sockets.TcpClient
-    try { $tcp.Connect("127.0.0.1", $Port); $true } catch { $false } finally { $tcp.Dispose() }
+    foreach ($pair in @("127.0.0.1", [Net.Sockets.AddressFamily]::InterNetwork), @("::1", [Net.Sockets.AddressFamily]::InterNetworkV6)) {
+        $tcp = New-Object Net.Sockets.TcpClient $pair[1]
+        try {
+            $tcp.Connect($pair[0], $Port)
+            return $true
+        } catch {
+        } finally {
+            $tcp.Dispose()
+        }
+    }
+    return $false
 }
 
 if (-not (Test-Path $Python)) { throw "Python environment not found at $Python. Follow the README setup, or set DOCETL_PYTHON." }

@@ -123,8 +123,9 @@ def delete(conn: Connection, document_id: UUID) -> str | None:
             with conn.transaction():
                 conn.execute("SELECT 1 FROM page_tasks WHERE document_id = %s ORDER BY id FOR UPDATE", (document_id,))
                 row = conn.execute("DELETE FROM documents WHERE id = %s RETURNING sha256", (document_id,)).fetchone()
-                conn.execute("DELETE FROM queries WHERE %s = ANY(document_ids)", (document_id,))
-                conn.execute("DELETE FROM llm_cache WHERE document_ids IS NULL OR %s = ANY(document_ids)", (document_id,))
+                if row is not None:
+                    conn.execute("DELETE FROM queries WHERE %s = ANY(document_ids)", (document_id,))
+                    conn.execute("DELETE FROM llm_cache WHERE document_ids IS NULL OR %s = ANY(document_ids)", (document_id,))
             return row and row["sha256"]
         except DeadlockDetected:  # a worker was saving at the same moment
             if attempt == 2:

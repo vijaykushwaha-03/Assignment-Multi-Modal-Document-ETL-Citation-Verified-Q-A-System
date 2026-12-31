@@ -253,9 +253,15 @@ def _quality(words: list[Word]) -> tuple[str, float | None]:
 def _figures(page: pymupdf.Page, images: list[pymupdf.Rect], content: PageContent, read_figure) -> list[Region]:
     """Every chart is either read or reported. Photos and logos are kept as figures without text."""
     out = []
-    for box in figures.find(page, images, [x.box for x in content.regions if x.type == "table"]):
+    if sum(len(x.text) for x in content.regions) > 200:  # a scan with hidden text: the picture is the page itself
+        images = [r for r in images if abs(r & page.rect) < 0.85 * abs(page.rect)]
+    for box in figures.find(page, images, [x.box for x in content.regions if x.type == "table" and any(c.isalpha() for c in x.text)]):
         below = [x for x in content.regions if x.type != "table" and 0 <= x.box[1] - box.y1 < 40 and len(x.text) < 300]
         caption = below[0].text if below else ""
+        near = box + (-70, -30, 70, 30)
+        for x in content.regions:  # the numbers along an axis line up like a table, but have no labels
+            if x.type == "table" and near.contains(pymupdf.Rect(x.box)) and not any(c.isalpha() for c in x.text):
+                x.type, x.table = "text", None
         figure = read_figure(figures.picture(page, box)) if read_figure else None
         if figure is None:
             content.issues.append(Issue("chart_unread", "A chart or picture was not read", "The AI service could not read it now. Retry the page later. The text on the page is saved.",

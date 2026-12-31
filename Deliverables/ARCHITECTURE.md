@@ -460,7 +460,7 @@ These sets are small. They show that the design works on this corpus, not a gene
 
 **Later changes.** A run late on 30 December, with Coarena's daily limit used up, was answered by Gemini alone: 17 of 19 and 8 of 11, no wrong figures. These are the saved reports. Chart reading, token budgets and two chart questions were added after that run, so no score here covers them yet.
 
-**Complex tables.** `python Deliverables/evaluation/complex_tables.py` reads the 20 official PubTabNet examples: pictures of tables from medical papers, many with merged headings. This set was used while improving the table code, so it is not independent evidence.
+**Complex tables.** `python scripts/complex_tables.py` reads the 20 official PubTabNet examples: pictures of tables from medical papers, many with merged headings. This set was used while improving the table code, so it is not independent evidence.
 
 | Measure | Result |
 |---|---|

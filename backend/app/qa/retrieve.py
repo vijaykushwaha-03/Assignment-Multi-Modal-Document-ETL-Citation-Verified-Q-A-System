@@ -126,7 +126,8 @@ def _add_fact(pack: Pack, r: dict, ends: dict) -> Evidence | None:
     heading = " / ".join(h for h in r["column_path"])
     display = show_value(r["value"], r["unit"])
     return pack.add("F", kind="fact", company=r["company"], document_id=r["document_id"], years={r["fiscal_year"]}, value=r["value"], display=display,
-                    text=f"{r['company']} | {where} | column: {heading or r['period_label']} | fiscal {r['fiscal_year']} | {display}", sources=[source])
+                    text=f"{r['company']} | {where} | column: {heading or r['period_label']} | fiscal {r['fiscal_year']} | {display}", sources=[source],
+                    metric_key=r["metric_key"])
 
 
 def _calculate(plan: Plan, pack: Pack) -> None:
@@ -153,11 +154,13 @@ def _calculate(plan: Plan, pack: Pack) -> None:
                 derive(f"{company} | {label} | {word} of {abs(percent)}% from {min(a.years)} ({a.id}) to {min(b.years)} ({b.id})", f"{abs(percent)}%", percent, (a, b))
     if plan.calculation == "ratio" and len(plan.metrics) == 2 and all(m.key for m in plan.metrics):
         by_key: dict[tuple, dict[str, Evidence]] = defaultdict(dict)
-        expected = len(facts) / 2
-        for i, e in enumerate(facts):
-            by_key[e.company, min(e.years)][plan.metrics[_metric_index(plan, e)].key] = e
+        wanted_keys = {m.key for m in plan.metrics}
+        for e in facts:
+            key = e.metric_key or plan.metrics[_metric_index(plan, e)].key
+            if key in wanted_keys:
+                by_key[e.company, min(e.years)][key] = e
         for (company, year), pair in by_key.items():
-            if len(pair) == 2 and expected:
+            if len(pair) == 2:
                 top, bottom = pair[plan.metrics[0].key], pair[plan.metrics[1].key]
                 if bottom.value:
                     ratio = round_to(top.value / bottom.value * 100, 1)

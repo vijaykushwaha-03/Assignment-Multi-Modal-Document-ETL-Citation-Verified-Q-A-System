@@ -71,6 +71,13 @@ def test_number_from_a_table_cites_its_cell():
     assert check("Mathur attended 1 meeting.", ["T1"]).sources[0].label == "Mathur"
 
 
+def test_common_lowercase_word_matching_company_prefix_is_allowed():
+    text = "The company invests in advanced packaging technologies."
+    pack = {"P1": Evidence("P1", "passage", "Apple Inc.", text, APPLE, regions=[(text, source(region=4))], sources=[source(region=4)])}
+    v = verify(text, ["P1"], "advanced packaging technologies", pack, COMPANIES, {APPLE, AMD})
+    assert "advanced packaging" in v.text
+
+
 def test_quote_may_start_with_the_heading_above_the_passage():
     text = "Python, Django, XGBoost • Built three classifiers."
     pack = {"P1": Evidence("P1", "passage", "cv.pdf", f"Page 2 of the file | Asha > LedgerCast - Risk Forecasting\n{text}", APPLE, regions=[(text, source(region=3))], sources=[source(region=3)])}

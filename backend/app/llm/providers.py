@@ -48,5 +48,8 @@ def detect(s) -> list[Provider]:
         found.append(Provider("claude", "https://api.anthropic.com/v1", s.anthropic_api_key, s.anthropic_model, protocol="claude", thinks=True))
     if is_set(s.gemini_api_key):
         found.append(Provider("gemini", "https://generativelanguage.googleapis.com/v1beta/openai", s.gemini_api_key, s.gemini_model))
-    first = [n.strip().lower() for n in s.llm_order.split(",") if n.strip()]
+    same = {"anthropic": "claude", "gpt": "openai", "google": "gemini"}
+    first = [same.get(n, n) for n in (part.strip().lower() for part in s.llm_order.split(",")) if n]
+    if unknown := set(first) - {"main", "fallback", "openai", "claude", "gemini"}:
+        raise ValueError(f"LLM_ORDER has an unknown name: {', '.join(sorted(unknown))}. Use main, fallback, openai, claude or gemini")
     return sorted(found, key=lambda p: first.index(p.name) if p.name in first else len(first))  # the rest keep their order

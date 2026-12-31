@@ -121,6 +121,7 @@ def main() -> int:
             busy = conn.execute("SELECT count(*) AS n FROM page_tasks WHERE status IN ('pending', 'running')").fetchone()["n"]
             if "--fresh" in sys.argv:
                 conn.execute("DELETE FROM llm_cache")
+            begin = conn.execute("SELECT clock_timestamp() AS t").fetchone()["t"]
         docs = {str(r["id"]): r for r in rows}
         if lacking := needed - {r["name"] for r in rows}:
             print("Upload these documents first:", ", ".join(sorted(lacking)))
@@ -128,7 +129,6 @@ def main() -> int:
         if busy:
             print(f"Documents are still being processed ({busy} steps left). Run this again when they are ready.")
             return 2
-            begin = conn.execute("SELECT clock_timestamp() AS t").fetchone()["t"]
         ids = [r["id"] for r in rows]
         llm = LLM(settings, pool)
 

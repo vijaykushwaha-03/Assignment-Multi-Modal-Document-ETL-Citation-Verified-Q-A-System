@@ -127,7 +127,8 @@ def picture(page: pymupdf.Page, box: pymupdf.Rect) -> bytes:
 
 def as_text(f: Figure, caption: str) -> str:
     """Text for search and for citing. The first words tell the reader and the model that this is a chart."""
-    title = f.title.strip() or caption.strip() or "without a title"
+    named = [t.strip() for t in (f.title, caption) if any(c.isalpha() for c in t)]  # a lone "2017" is an axis label
+    title = named[0] if named else "without a title"
     if f.kind == "diagram":
         return f"Diagram: {title}\n{f.summary.strip()}"
     how = "values are printed on the chart" if f.values_printed else "values are estimated from the axis"

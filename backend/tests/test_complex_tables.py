@@ -40,3 +40,27 @@ def test_table_with_compound_values_is_saved():
     [table] = [r.table for r in extract_page(page).regions if r.table]
     cell = next(c for c in table.cells if c.text == "70.2 (8.8)")
     assert cell.row_path == ["Weight"] and cell.column_path == ["Control"]
+
+def test_numbers_along_a_chart_axis_are_not_a_table():
+    page = pymupdf.open().new_page()
+    shape = page.new_shape()
+    shape.draw_polyline([(150, 300), (220, 200), (290, 260), (360, 150), (430, 220)])
+    shape.finish(closePath=False)
+    shape.commit()
+    for k in range(6):
+        page.insert_text((100, 150 + 30 * k), f"${350 - 50 * k}", fontsize=9)
+        page.insert_text((440, 150 + 30 * k), f"{60 - 10 * k}%", fontsize=9)
+    regions = extract_page(page).regions
+    assert "figure" in {r.type for r in regions} and "table" not in {r.type for r in regions}
+    assert "$350" in " ".join(r.text for r in regions)
+
+
+def test_page_picture_behind_hidden_text_is_not_a_figure():
+    page = pymupdf.open().new_page()
+    pix = pymupdf.Pixmap(pymupdf.csRGB, (0, 0, 40, 40))
+    pix.set_rect(pix.irect, (240, 240, 240))
+    page.insert_image(page.rect, pixmap=pix, keep_proportion=False)
+    for k in range(10):
+        page.insert_text((72, 100 + 20 * k), "A line of the scanned letter that was made searchable.")
+    content = extract_page(page)
+    assert not content.issues and all(r.type != "figure" for r in content.regions)

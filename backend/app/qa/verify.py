@@ -92,12 +92,16 @@ def _check_years(written, cited, passages, tables) -> None:
 def _check_companies(text, cited, companies) -> None:
     """A company named in the claim must be one whose evidence is cited."""
     present = {e.company for e in cited}
-    said = text.lower()
     for company in companies:
-        short = company.split()[0].strip(",.").lower()
-        if company not in present and len(short) > 2 and re.search(rf"\b{re.escape(short)}\b", said):
-            if not any(re.search(rf"\b{re.escape(short)}\b", e.text.lower()) for e in cited):
-                raise Rejected(f"names {company} without citing its documents")
+        if company in present:
+            continue
+        core = re.sub(r",?\s+(?:inc|incorporated|corp|corporation|ltd|limited|llc|plc|gmbh|ag)\.?$", "", company.strip(), flags=re.I)
+        short = company.split()[0].strip(",.")
+        named = (len(core) > 2 and re.search(rf"\b{re.escape(core)}\b", text, re.I)) or (
+            len(short) > 2 and re.search(rf"\b{re.escape(short)}\b", text)
+        )
+        if named and not any(re.search(rf"\b{re.escape(short)}\b", e.text, re.I) for e in cited):
+            raise Rejected(f"names {company} without citing its documents")
 
 
 def _check_direction(text, pack) -> None:

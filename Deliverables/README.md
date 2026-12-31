@@ -36,7 +36,6 @@ There is no live deployment, which the assignment lists as optional. OCR and emb
 | [questions.yaml](evaluation/questions.yaml) | 21 questions: table lookups, cross-document comparisons, narrative, scanned pages, charts, a partial answer and 5 unanswerable "trap" questions |
 | [holdout.yaml](evaluation/holdout.yaml) | 11 more, never used for tuning |
 | [run.py](evaluation/run.py) | Asks each question and checks the answer, the cited page and the number inside the highlighted box |
-| [complex_tables.py](evaluation/complex_tables.py) | Measures how well 20 complex tables from medical papers (PubTabNet) are read. No AI service needed |
 | [report.json](evaluation/report.json), [holdout-report.json](evaluation/holdout-report.json) | The last results |
 
 **Last saved results** (30 December 2026)

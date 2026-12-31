@@ -199,3 +199,8 @@ def test_request_carries_the_picture(process):
     seen = []
     process(lambda r: seen.append(json.loads(r.content)) or ok(figure().model_dump_json()))
     assert [p["type"] for p in seen[0]["messages"][1]["content"]] == ["text", "image_url"]
+
+
+def test_axis_label_is_not_used_as_title():
+    assert figures.as_text(figure(title="2017"), "Five-year return").startswith("Chart: Five-year return")
+    assert figures.as_text(figure(title="2017"), "2018").startswith("Chart: without a title")
